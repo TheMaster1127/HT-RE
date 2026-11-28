@@ -1,524 +1,464 @@
-# ⚡ HT-RE: Technical Architecture & Source Code Documentation ⚡
+# ⚡ HT-RE / IDREE: Technical Architecture & System Documentation
+
+> **Document Scope:** Full architectural specification, module interactions, pure-Python ELF32/ELF64 and `sstrip` repair internals, dual-engine decompiler dispatching (Kuna + Ghidra), PTY and xterm.js terminal streaming, Bubblewrap sandboxing, Code IDE layout engine, and post-mortem analysis of resolved low-level edge cases.
 
 ---
 
 ## 📑 Table of Contents
 
-1. [System Architecture & Design Philosophy](#1-system-architecture--design-philosophy)
-2. [Directory & Module Structure](#2-directory--module-structure)
-3. [Multi-Project State Management & Workspaces (`state.js`, `binary_loader.js`)](#3-multi-project-state-management--workspaces-statejs-binary_loaderjs)
-4. [Backend REST API Pipeline (`server.py`)](#4-backend-rest-api-pipeline-serverpy)
-5. [GNU Binutils & Toolchain Probing Engine (`disasm_service.py`, `utils.py`)](#5-gnu-binutils--toolchain-probing-engine-disasm_servicepy-utilspy)
-6. [Dynamic Emulation, GDB/MI, PTY & Tracing Subsystem (`debug_service.py`, `debug.js`)](#6-dynamic-emulation-gdbmi-pty--tracing-subsystem-debug_servicepy-debugjs)
-7. [Firmware & Signature Scanner Subsystem (`debug_service.py`, `debug.js`)](#7-firmware--signature-scanner-subsystem-debug_servicepy-debugjs)
-8. [Ghidra Headless Bridge & AST Stitching (`ghidra_service.py`, `Decompile*.java`)](#8-ghidra-headless-bridge--ast-stitching-ghidra_servicepy-decompilejava)
-9. [Persistent SHA-256 Caching Architecture](#9-persistent-sha-256-caching-architecture)
-10. [Virtual DOM Scroller & Viewport Engine (`scroller.js`, `disassembly.js`)](#10-virtual-dom-scroller--viewport-engine-scrollerjs-disassemblyjs)
-11. [Floating Multi-Window Desktop Environment & Taskbar Dock (`modal.js`)](#11-floating-multi-window-desktop-environment--taskbar-dock-modaljs)
-12. [Ace Editor Integration & Token Context Converters](#12-ace-editor-integration--token-context-converters)
-13. [Embedded Multi-File C/C++ & Assembly IDE (`patch.js`, `patch_service.py`)](#13-embedded-multi-file-cc--assembly-ide-patchjs-patch_servicepy)
-14. [CPU Memory Emulation & IEEE 754 Converter Engine (`converter.js`)](#14-cpu-memory-emulation--ieee-754-converter-engine-converterjs)
-15. [Infinite Spawnable RE Scientific Calculators (`converter.js`)](#15-infinite-spawnable-re-scientific-calculators-converterjs)
-16. [Multi-Encoding Strings & Found Strings Engine (`strings.js`, `converter.js`)](#16-multi-encoding-strings--found-strings-engine-stringsjs-converterjs)
-17. [Dis/Assembler Tool & `binpatch` Integration (`patch.js`, `patch_service.py`)](#17-disassembler-tool--binpatch-integration-patchjs-patch_servicepy)
-18. [Granular JSON Workspace Exporter (`export.js`, `export_service.py`)](#18-granular-json-workspace-exporter-exportjs-export_servicepy)
-19. [Workflow Activity Tracking & Export Subsystem (`state.js`, `server.py`)](#19-workflow-activity-tracking--export-subsystem-statejs-serverpy)
+1. [Architectural Overview & Design Principles](#1-architectural-overview--design-principles)
+2. [Complete Directory & Module Layout](#2-complete-directory--module-layout)
+3. [Exhaustive Backend REST API Pipeline (`server.py`)](#3-exhaustive-backend-rest-api-pipeline-serverpy)
+4. [Native PTY & Terminal Streaming Subsystem (`debug_service.py`, `debug.js`)](#4-native-pty--terminal-streaming-subsystem-debug_servicepy-debugjs)
+5. [Dual-Engine Decompiler Subsystem: Kuna + Ghidra (`ghidra_service.py`, `utils.py`)](#5-dual-engine-decompiler-subsystem-kuna--ghidra-ghidra_servicepy-utilspy)
+6. [Disassembly & String Cross-Referencing (`disasm_service.py`)](#6-disassembly--string-cross-referencing-disasm_servicepy)
+7. [The Code IDE Architecture: Snippet Saver Engine (`ide.js`, `ide_theme.js`, `ide_db.js`)](#7-the-code-ide-architecture-snippet-saver-engine-idejs-ide_themejs-ide_dbjs)
+8. [Air-Gapped Bubblewrap Security & Isolation Model (`sandbox.py`)](#8-air-gapped-bubblewrap-security--isolation-model-sandboxpy)
+9. [Pure-Python ELF Parsing & `sstrip` Synthetic Section Repair (`elf_utils.py`)](#9-pure-python-elf-parsing--sstrip-synthetic-section-repair-elf_utilspy)
+10. [Autonomous Execution Mapping & Lifecycle Heap Dumping](#10-autonomous-execution-mapping--lifecycle-heap-dumping)
+11. [Dynamic Stack & Register String Recovery (`stack_strings.py`)](#11-dynamic-stack--register-string-recovery-stack_stringspy)
+12. [Virtual DOM Scroller Engine (`scroller.js`)](#12-virtual-dom-scroller-engine-scrollerjs)
+13. [Floating Multi-Window Desktop (MWM) (`modal.js`)](#13-floating-multi-window-desktop-mwm-modaljs)
+14. [Multi-Project Workspace Serialization (`binary_loader.js`, `state.js`)](#14-multi-project-workspace-serialization-binary_loaderjs-statejs)
+15. [RE Scientific Calculators & Multi-Encoding Converter Engine (`converter.js`)](#15-re-scientific-calculators--multi-encoding-converter-engine-converterjs)
+16. [Binary Patching, Search & Custom Toolchain Pipeline (`patch.js`, `patch_service.py`)](#16-binary-patching-search--custom-toolchain-pipeline-patchjs-patch_servicepy)
+17. [Engineering Post-Mortem: Solved Architectural Edge Cases](#17-engineering-post-mortem-solved-architectural-edge-cases)
 
 ---
 
-## 1. System Architecture & Design Philosophy
+## 1. Architectural Overview & Design Principles
 
-HT-RE is built on a **Decoupled Asynchronous Client-Server Architecture**:
+HT-RE / IDREE is designed on an asynchronous client-server architecture separating high-speed UI interaction from low-level systems execution:
 
 ```text
-+------------------------------------------------------------------------------------+
-|                                FRONTEND (Client)                                   |
-| - Pure Vanilla ECMAScript (Zero Webpack, Babel, React, or Node.js dependencies)   |
-| - Virtual DOM Scroller (sub-millisecond DOM recycling for 100k+ line disasm)       |
-| - Interactive GDB/MI & QEMU Dashboard with Live CPU Register Mutator & Timestamps  |
-| - Dual-Terminal View: Target Program I/O (stdout/stderr) & GDB Engine Log Streams  |
-| - Floating Multi-Window Manager (MWM) with independent Ace Editor instances        |
-| - Multi-tenant Project Workspace Registry with per-binary state serialization      |
-+-----------------------------------------+------------------------------------------+
-                                          | HTTP REST (JSON Payloads)
-                                          v
-+------------------------------------------------------------------------------------+
-|                                BACKEND (Server)                                    |
-| - Python 3 / Flask REST API running on localhost:8000                              |
-| - Dynamic GNU Toolchain detection (x86_64, ARM, AArch64)                           |
-| - Subprocess orchestrator (objdump, nm, readelf, xxd, strings, as, objcopy)         |
-| - Multi-Process Emulation Orchestrator (QEMU User-Mode + GDB/MI Daemon Threads)    |
-| - Non-blocking FIFO Queue Pipes for PTY stdout, stderr (-strace), and MI channels  |
-| - SHA-256 persistent disk cache (.htre_cache/<hash>.json)                          |
-| - Headless Ghidra JVM bridge (analyzeHeadless + Java scripts)                       |
-+------------------------------------------------------------------------------------+
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   BROWSER CLIENT                                       │
+│  - xterm.js WebGL/Canvas Terminal Canvas  - Virtual DOM Viewport Rendering            │
+│  - Ace.js Multi-Instance IDE Layer        - Pure Vanilla ES6 (No Node/Babel/Webpack)   │
+└───────────────────────────────────────────┬────────────────────────────────────────────┘
+                                            │ HTTP JSON REST / Non-blocking Poll Streams
+                                            ▼
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                FLASK BACKEND PROXY                                     │
+│  - Python 3 / Flask on localhost:8000     - PTY Master/Slave File Descriptor Bridge    │
+│  - Subprocess Life-cycle Management       - SHA-256 On-Disk Decompilation Cache        │
+└─────────────────────┬──────────────────────────────────────────────┬───────────────────┘
+                      │                                              │
+                      ▼                                              ▼
+┌───────────────────────────────────────────┐  ┌─────────────────────────────────────────┐
+│          LOW-LEVEL SYSTEMS ENGINES        │  │          BINARY ANALYSIS ENGINES        │
+│  - bin-debug-friendly (GDB/MI2 Engine)    │  │  - Kuna (Rust AST Decompiler)           │
+│  - Bubblewrap Air-Gapped Namespace Sandbox│  │  - Ghidra analyzeHeadless JVM Bridge    │
+│  - GNU Binutils (objdump, as, ld, readelf)│  │  - binpatch Exact/Heuristic Byte Engine │
+└───────────────────────────────────────────┘  └─────────────────────────────────────────┘
 ```
 
-### Key Architectural Principles
-- **Zero Frontend Build Step:** All JavaScript is executed natively by the browser. HTML templates are static and styled with modular CSS (`main.css`, `modal.css`, `patch.css`).
-- **Heavy Task Offloading:** Decompilation, disassembling, assembling, QEMU emulation, GDB MI execution, regex-based string resolutions, and firmware extraction occur strictly in background subprocesses, keeping the frontend UI thread fluid at 60 FPS.
-- **Persistent State Guarantee:** User edits, open tabs, scroll positions, debugger breakpoints, CPU register states, custom compilers, IDE files, and calculator setups survive browser refreshes and workspace transitions.
+### Core Tenets
+1. **Zero DOM Layout Breakage:** Low-level debugger TUIs rely on rigid character grids. Wrapping TUI output into DOM flex cards causes spacing errors. HT-RE streams PTY output directly into `xterm.js`, guaranteeing 1:1 character alignment.
+2. **Deterministic Sandboxing:** All dynamic binaries and external tracers run inside ephemeral Bubblewrap containers with dropped Linux capabilities and isolated network namespaces.
+3. **Persistent Hash-Indexed Caches:** Expensive analysis operations (such as decompilation) are indexed on disk by binary SHA-256 hash in `.htre_cache/<sha256>.json`, eliminating redundant processing across sessions.
 
 ---
 
-## 2. Directory & Module Structure
+## 2. Complete Directory & Module Layout
 
 ```text
 HT-RE/
 ├── server.py                   # Flask API entry point and route dispatchers
-├── DecompileHeadless.java      # Ghidra script for single function extraction & PIE base correction
-├── DecompileAll.java           # Ghidra script for whole-binary batch extraction across all symbols
-├── history.json                # Local storage for recently loaded binary paths
-├── tracking.json               # Workflow activity log (clickstream & feature metrics)
-├── index.html                  # Core single-page HTML layout and top docking bar
-├── LICENCE                     # GNU General Public License v3.0
-├── README.md                   # User documentation and workflow guide
-├── DOCUMENTATION.md            # Exhaustive technical architecture documentation
-├── backend/                    # Python Backend Modules
+├── index.html                  # Single-page HTML skeleton, modals, and dock anchors
+├── README.md                   # User guide and feature overview
+├── DOCUMENTATION.md            # Technical architecture and internal specification
+├── history.json                # Local storage for recently analyzed binary paths
+├── tracking.json               # Workflow activity log (clickstream and analysis metrics)
+├── DecompileHeadless.java      # Ghidra script for single function extraction & PIE normalization
+├── DecompileAll.java           # Ghidra script for whole-binary batch decompilation
+├── backend/                    # Python Backend Services
 │   ├── __init__.py             # Package marker
-│   ├── config.py               # Constants (Port 8000, history limits, static folder paths)
-│   ├── debug_service.py        # PTY hooks, GDB/MI, QEMU runner, register/mem parser, strace & binwalk
-│   ├── disasm_service.py       # objdump wrappers, symbol parsers, string resolution engine
-│   ├── export_service.py       # Granular JSON workspace exporter engine
+│   ├── config.py               # Constants (Port 8000, history limits, static paths)
+│   ├── debug_service.py        # PTY hooks, xterm bridge, mapper, heap dumper, strace, binwalk
+│   ├── disasm_service.py       # objdump wrappers, symbol extraction, RIP string resolution
+│   ├── export_service.py       # Granular JSON workspace report exporter
 │   ├── generic_service.py      # readelf, stat, file, and ldd inspection wrappers
-│   ├── ghidra_service.py       # Headless Ghidra subprocess execution and output parsing
-│   ├── history_service.py      # Binary history serialization and upload storage management
-│   ├── patch_service.py        # binpatch, GNU as, objcopy, and multi-toolchain compiler logic
-│   └── utils.py                # Subprocess runner, toolchain detection, SHA-256 caching
-└── static/                     # Frontend Assets
+│   ├── ghidra_service.py       # Kuna + Ghidra dual-engine decompilation orchestrator
+│   ├── history_service.py      # Binary history serialization and upload management
+│   ├── patch_service.py        # binpatch, GNU as, objcopy, and compiler pipeline
+│   ├── utils.py                # Subprocess runner, toolchain detection, SHA-256 caching
+│   └── bdf/                    # (Optional) Embedded/vendored bin-debug-friendly engine
+│       ├── main.py             # Debugger entry point
+│       ├── heap_dump.py        # Lifecycle heap dumper
+│       ├── stack_strings.py    # Stack & register string extractor
+│       └── src/                # elf_utils.py, gdb_session.py, sandbox.py, mapper.py, etc.
+└── static/                     # Frontend Static Assets
     ├── css/
-    │   ├── main.css            # Layout, project tabs, taskbar dock, sidebar, and scroller themes
-    │   ├── modal.css           # Floating draggable windows, tab reordering, and Ace editor styling
-    │   └── patch.css           # Debugger layout, CPU registers grid, IDE containers, binpatch styles
+    │   ├── main.css            # Base styles, taskbar dock, sidebar, and scroller layout
+    │   ├── modal.css           # Floating draggable windows and Ace Editor styling
+    │   └── patch.css           # Debugger TUI layout, Code IDE panels, resizers
     └── js/
-        ├── state.js            # Global state stores, project workspaces, and regex constants
-        ├── scroller.js         # Virtual DOM Scroller engine with live line highlighting
-        ├── functions.js        # Left sidebar symbols (nm), context menus, and filters
-        ├── disassembly.js      # Main objdump execution, virtual scroller binding, and jump history
-        ├── ghidra.js           # Single/Batch Ghidra triggers and "All In One" view construction
-        ├── modal.js            # Multi-window manager, draggable tabs, taskbar, and Ace editor
-        ├── strings.js          # Cross-referencing `strings` with `objdump` rip-relative targets
-        ├── export.js           # Selective JSON workspace export dialog and blob generator
-        ├── debug.js            # Interactive GDB/MI, register mutator, PTY Program I/O, strace & binwalk
-        ├── patch.js            # Binpatch GUI bindings, raw GNU assembler/disassembler, and IDE
-        ├── converter.js        # Data type converters, Float16/32/64, and RE calculators
-        ├── binary_loader.js    # Binary loading, file picker uploads, and project switching
-        └── main.js             # Tab navigation, tab scroll saving, searches, and resizers
+        ├── state.js            # Global state stores, project workspaces, regex constants
+        ├── scroller.js         # Virtual DOM scroller engine with dynamic line-height
+        ├── functions.js        # Left sidebar symbol parsing (nm) and context menus
+        ├── disassembly.js      # objdump bindings, jump history, and address resolution
+        ├── ghidra.js           # Kuna/Ghidra trigger logic and Combined View stitching
+        ├── modal.js            # Multi-window manager (MWM) and Ace session sync
+        ├── strings.js          # Cross-referencing `strings` with RIP instruction targets
+        ├── export.js           # Granular JSON workspace export dialog
+        ├── debug.js            # xterm.js TUI controller, PTY bridge, mapper/heap polling
+        ├── patch.js            # binpatch UI bindings, GNU assembler/disassembler
+        ├── ide_db.js           # IndexedDB persistence layer for Code IDE files and layouts
+        ├── ide_theme.js        # Code IDE themes, syntax colors, and Anti-Brick Zoom
+        ├── ide.js              # Code IDE core: nested file tree, 7 layouts, resizers
+        ├── autocomplete.js     # Autocomplete dictionary across 16 programming languages
+        ├── converter.js        # BigInt data converters, Float16/32/64, RE calculators
+        ├── binary_loader.js    # Binary loading, file picker uploads, workspace switcher
+        └── main.js             # Tab router, font-size zoom engine, search handlers
 ```
+
+*(Note on `bin-debug-friendly`: `backend/debug_service.py` dynamically locates `bdf` by searching `backend/bdf/`, system `/opt/bin-debug-friendly/`, user `~/.local/share/bin-debug-friendly/`, or `~/GitHub_Projects/bin-debug-friendly/`).*
 
 ---
 
-## 3. Multi-Project State Management & Workspaces (`state.js`, `binary_loader.js`)
+## 3. Exhaustive Backend REST API Pipeline (`server.py`)
 
-HT-RE features a multi-tenant project manager allowing multiple binaries to remain open simultaneously in dedicated workspace tabs.
+Every endpoint in `server.py` is documented below:
 
-### Workspace State Schema (`openProjects[binaryPath]`)
-```javascript
-openProjects[binaryPath] = {
-    path: "/path/to/binary",
-    name: "binary_name",
-    activeTab: "debug", // Remembers active view (disasm, hexdump, conv, ide, debug, etc.)
-    scrolls: {
-        disasm: 4200,    // Exact scrollTop per tab
-        hexdump: 120,
-        strings: 0
-    },
-    debugState: {
-        breakpoints: ["0x401140", "main"],
-        useQemu: true,
-        traceSyscalls: true,
-        traceNetwork: true,
-        showTimestamps: true,
-        terminalFontSize: 14
-    },
-    converterState: {    // Serialized calculator & converter setup
-        currentVal: "0",
-        inputs: { "cv-hex": "0x401000", ... },
-        selects: { "cv-str-encoding": "utf8" },
-        calcs: [
-            { id: 1, title: "Calculator #1", screen: "0x100 + 20", width: "unlimited", base: "hex", historyHTML: "..." }
-        ]
-    }
-};
-```
-
-### Project Switching Lifecycle (`binary_loader.js`)
-When a user switches from Binary A to Binary B:
-1. `saveCurrentProjectState()` serializes:
-   - Active view tab name (`currentTab`).
-   - Exact scroll position of the active view into `openProjects[Binary A].scrolls[currentTab]`.
-   - Complete debug state (active breakpoints, QEMU settings, font scales) via `exportDebugState()`.
-   - Complete converter state and all active calculators via `exportConverterState()`.
-2. The scroller for Binary A is marked inactive (`mainScroller.isReady = false`) to prevent asynchronous DOM teardowns from leaking scroll events.
-3. Binary B's context is loaded without re-fetching static disassembly or losing open modal windows.
-4. `importConverterState(openProjects[Binary B].converterState)` and `importDebugState(openProjects[Binary B].debugState)` restore Binary B cleanly without data cross-contamination.
-
----
-
-## 4. Backend REST API Pipeline (`server.py`)
-
-All API routes receive and return strict JSON payloads:
-
-| Endpoint | Method | Service Handler | Description |
+| Route | Method | Handler | Description |
 | :--- | :--- | :--- | :--- |
-| `/api/upload` | `POST` | `handle_upload_binary` | Uploads multipart binary to `.htre_uploads/`, applies `chmod 0o755`, returns path. |
-| `/api/load` | `POST` | `handle_load_binary` | Inspects ELF architecture, computes SHA-256 hash, bootstraps decompilation cache. |
+| `/api/load` | `POST` | `handle_load_binary` | Parses ELF architecture, computes SHA-256, loads cached decompilation. |
+| `/api/upload` | `POST` | `api_upload` | Stores uploaded multipart binaries in `.htre_uploads/` with permissions `0o755`. |
 | `/api/history` | `GET` | `get_history` | Returns the list of 10 most recently analyzed binaries. |
 | `/api/history_delete` | `POST` | `handle_delete_history` | Removes a specific binary from recent history. |
-| `/api/nm` | `POST` | `handle_nm` | Extracts defined symbols using `nm -n -S --defined-only`. |
-| `/api/objdump-d` | `POST` | `handle_disasm` | Disassembles binary sections via `objdump` with Intel/AT&T syntax and raw opcode support. |
-| `/api/function_code` | `POST` | `handle_function_code` | Disassembles a specific function boundary given its start virtual address. |
+| `/api/nm` | `POST` | `handle_nm` | Extracts defined text symbols using `nm -n -S --defined-only` with `_start` fallback. |
+| `/api/objdump-d` | `POST` | `handle_disasm` | Executes `objdump` with Intel/AT&T syntax, opcode support, and RIP string comments. |
+| `/api/function_code` | `POST` | `handle_function_code` | Disassembles a specific function boundary given its virtual address. |
 | `/api/resolve_strings` | `POST` | `handle_resolve_strings` | Cross-references `strings -a -t x` with RIP-relative instruction offsets. |
-| `/api/decompile` | `POST` | `handle_decompile_single` | Executes `DecompileHeadless.java` on a single function symbol or address. |
-| `/api/decompile_all` | `POST` | `handle_decompile_batch` | Executes `DecompileAll.java` across all binary functions in a single batch JVM run. |
+| `/api/decompile` | `POST` | `handle_decompile_single` | Invokes Kuna (with automatic Ghidra Headless fallback) on a single function symbol. |
+| `/api/decompile_all` | `POST` | `handle_decompile_batch` | Runs whole-binary batch decompilation and saves results to SHA-256 disk cache. |
 | `/api/generic` | `POST` | `handle_generic_cmd` | Multiplexes `readelf -h` (with `stat`, `file`, `ldd`, `ls`), `readelf -S`, `strings`, `objdump -R`, and `xxd`. |
-| `/api/assemble` | `POST` | `handle_assemble` | Assembles mnemonic text to raw machine code bytes using GNU `as` and `objcopy`. |
+| `/api/debug/tui_start` | `POST` | `handle_tui_start` | Spawns `bin-debug-friendly` inside an air-gapped PTY master/slave pair. |
+| `/api/debug/tui_input` | `POST` | `handle_tui_input` | Transmits raw keystrokes/text to the PTY master file descriptor. |
+| `/api/debug/tui_poll` | `POST` | `handle_tui_poll` | Reads queued ANSI terminal output chunks from the PTY stream. |
+| `/api/debug/tui_resize`| `POST` | `handle_tui_resize` | Updates PTY window geometry via `ioctl(TIOCSWINSZ)`. |
+| `/api/debug/tui_stop`  | `POST` | `handle_tui_stop` | Terminates active debugger PTY processes cleanly. |
+| `/api/debug/map`       | `POST` | `handle_debug_map` | Starts autonomous execution mapping (`--map`) in a background thread. |
+| `/api/debug/map_poll`  | `POST` | `handle_debug_map_poll` | Polls mapper progress and flags interactive stdin prompt states. |
+| `/api/debug/map_input` | `POST` | `handle_debug_map_input`| Feeds live stdin input or EOF to a paused mapper session. |
+| `/api/debug/heap_dump` | `POST` | `handle_debug_heap_dump`| Runs lifecycle heap dumping across `sys_read` and anti-wipe function traps. |
+| `/api/debug/heap_poll` | `POST` | `handle_debug_heap_poll`| Polls heap dumper progress and flags interactive stdin prompt states. |
+| `/api/debug/heap_input`| `POST` | `handle_debug_heap_input`| Feeds live stdin input or EOF to a paused heap dump session. |
+| `/api/debug/stack_strings` | `POST` | `handle_debug_stack_strings` | Ingests trace logs and reconstructs chronological stack & register strings. |
+| `/api/debug/runs`      | `POST` | `handle_debug_list_runs` | Lists available mapped, heap dump, and recording folders in `.htre_debug_runs/`. |
+| `/api/debug/read_artifact` | `POST` | `handle_debug_read_artifact` | Reads textual trace logs (`full_trace.txt`, `full_recording.txt`, `heap.strings.txt`). |
+| `/api/debug/trace_start` | `POST` | `handle_trace_start` | Spawns sandboxed `strace` connected to a PTY for live I/O and syscall monitoring. |
+| `/api/debug/trace_poll`  | `POST` | `handle_trace_poll` | Polls live program stdout and captured syscall/socket lines. |
+| `/api/debug/trace_input` | `POST` | `handle_trace_input` | Feeds interactive stdin text to the running strace process. |
+| `/api/debug/trace_eof`   | `POST` | `handle_trace_eof` | Closes stdin on the running strace process (sends EOF). |
+| `/api/debug/trace_stop`  | `POST` | `handle_trace_stop` | Kills the active sandboxed strace process. |
+| `/api/debug/binwalk`   | `POST` | `handle_binwalk` | Executes `binwalk` for signatures, extraction, and in-memory base64 entropy plotting. |
+| `/api/compile`         | `POST` | `handle_compile` | Compiles Code IDE source trees using chosen compilers and flag matrices. |
+| `/api/assemble`        | `POST` | `handle_assemble` | Assembles mnemonic text to raw machine code bytes using GNU `as` and `objcopy`. |
 | `/api/disassemble_raw` | `POST` | `handle_disassemble_raw` | Disassembles arbitrary hexadecimal instruction bytes into assembly mnemonics. |
-| `/api/compile` | `POST` | `handle_compile` | Compiles source files (`.c`, `.cpp`, `.asm`) with user-selected toolchains and flags into executable ELF binaries. |
-| `/api/debug/start` | `POST` | `handle_debug_start` | Spawns QEMU user-mode listening on a dynamic port and attaches GDB/MI. Connects stdout to a PTY. |
-| `/api/debug/cmd` | `POST` | `handle_debug_cmd` | Dispatches GDB/MI or console commands to the active debug session pipe. |
-| `/api/debug/poll` | `POST` | `handle_debug_poll` | Returns queued GDB output, target PTY stdout, QEMU strace lines, memory reads, and register maps. |
-| `/api/debug/registers` | `POST` | `handle_debug_registers` | Queries CPU registers synchronously and returns structured dictionary. |
-| `/api/debug/set_reg` | `POST` | `handle_debug_set_reg` | Mutates a specific CPU register (`set $reg = val`) mid-execution. |
-| `/api/debug/read_memory` | `POST` | `handle_debug_read_memory` | Requests bounded memory regions via `-data-read-memory-bytes`. |
-| `/api/debug/stop` | `POST` | `handle_debug_stop` | Terminates active GDB and QEMU subprocesses. |
-| `/api/debug/trace` | `POST` | `handle_trace_run` | Executes standalone `strace` or `qemu -strace` with network socket parsing. |
-| `/api/debug/binwalk` | `POST` | `handle_binwalk` | Runs `binwalk` for signatures, extraction (`-e`), or entropy (`-E`). |
-| `/api/binpatch` | `POST` | `handle_binpatch` | Proxies patch, find, and resolve commands to the `binpatch` utility. |
-| `/api/patch_history` | `POST` | `get_patch_history` | Lists all `.bak` and timestamped backups for a patched binary. |
-| `/api/restore_patch` | `POST` | `restore_patch` | Overwrites current binary with a selected backup file. |
+| `/api/binpatch`        | `POST` | `handle_binpatch` | Executes byte patching, exact search, and heuristic search via `binpatch`. |
+| `/api/patch_history`   | `POST` | `get_patch_history` | Lists all `.bak` and timestamped backups for a patched binary. |
+| `/api/restore_patch`   | `POST` | `restore_patch` | Overwrites current binary with a selected backup file. |
 | `/api/delete_patch_backup` | `POST` | `delete_patch_backup` | Deletes a specific `.bak` or timestamped backup file from disk. |
-| `/api/export` | `POST` | `handle_export` | Bundles selective analysis components into an offline JSON report. |
-| `/api/track` | `POST` | `track_action` | Appends user interaction metrics to `tracking.json`. |
+| `/api/export`          | `POST` | `handle_export` | Bundles selective analysis components into an offline JSON report. |
+| `/api/track`           | `POST` | `track_action` | Appends user interaction metrics to `tracking.json`. |
+
+*(Note: The legacy standalone endpoints `/api/debug/registers`, `/api/debug/set_reg`, and `/api/debug/read_memory` were retired because register inspection, live mutation, and memory dumping now execute directly inside the live GDB PTY session via `/api/debug/tui_input`, preventing out-of-band state drift).*
 
 ---
 
-## 5. GNU Binutils & Toolchain Probing Engine (`disasm_service.py`, `utils.py`)
+## 4. Native PTY & Terminal Streaming Subsystem (`debug_service.py`, `debug.js`)
 
-### Cross-Architecture Probing
-Located in `backend/utils.py`. When disassembling, assembling, compiling, or tracing binaries across architectures, HT-RE dynamically queries the host system:
-```python
-def get_objdump_cmd(arch):
-    if arch == 'aarch64':
-        if os.system('which aarch64-linux-gnu-objdump > /dev/null 2>&1') == 0:
-            return 'aarch64-linux-gnu-objdump'
-    elif arch == 'arm':
-        if os.system('which arm-linux-gnueabihf-objdump > /dev/null 2>&1') == 0:
-            return 'arm-linux-gnueabihf-objdump'
-    return 'objdump'
+HT-RE embeds an interactive terminal debugger powered by **xterm.js** connected to a real Linux Pseudo-Terminal (PTY) running `bin-debug-friendly`.
+
+```text
+┌────────────────────────┐                   ┌────────────────────────┐
+│  Browser: xterm.js     │                   │  Backend: PTY Master   │
+│  - Captures keystrokes │ ── /tui_input ──> │  - Writes to master fd │
+│  - Renders ANSI frames │ <── /tui_poll ─── │  - Reads non-blocking  │
+└────────────────────────┘                   └───────────┬────────────┘
+                                                         │ slave_fd
+                                                         ▼
+                                             ┌────────────────────────┐
+                                             │  bwrap Container       │
+                                             │  - gdb --interpreter=mi│
+                                             │  - target_bin          │
+                                             └────────────────────────┘
 ```
-Similar dynamic probing logic exists for `get_as_cmd(arch)`, `get_objcopy_cmd(arch)`, `get_qemu_binary(arch)`, and `get_gdb_binary()`.
+
+### PTY Master/Slave Lifecycle
+1. `pty.openpty()` creates a linked master and slave file descriptor pair.
+2. Window dimensions (`cols`, `rows`) are pushed to the master descriptor using `fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))`.
+3. The process is spawned with `stdin=slave_fd`, `stdout=slave_fd`, and `stderr=slave_fd`. The slave descriptor is closed in the parent immediately after spawning.
+4. The master descriptor is set to non-blocking mode (`O_NONBLOCK`). A background reader thread consumes output chunks and enqueues them in memory.
+5. In the browser, `term.onData()` sends raw keystrokes to `/api/debug/tui_input`, which writes directly to `master_fd`.
+
+---
+
+## 5. Dual-Engine Decompiler Subsystem: Kuna + Ghidra (`ghidra_service.py`, `utils.py`)
+
+Decompilation prioritizes **Kuna** for performance, falling back to **Ghidra Headless** when Kuna is not installed or encounters unsupported binary structures.
+
+### Kuna Invocation Pipeline
+1. `find_kuna_bin()` searches for `kuna` in `PATH`, `~/.local/bin/`, `~/.cargo/bin/`, and `/usr/local/bin/`.
+2. **Single Function:** Dispatches `kuna decompile <path> <addr|name> --addr --json`. If JSON parsing succeeds, the C AST is extracted from the result dictionary.
+3. **Batch Decompilation:** Dispatches `kuna decompile-all <path> --json --jobs <N>` across available CPU cores. If that fails, it falls back to `kuna decompile-project <path> -o <tmpdir> --jobs <N>` and parses generated `.c` files.
+4. **PIE Base Offset Alignment:** If the binary is PIE and Kuna loads it at an offset base (e.g., `0x100000`), delta mapping aligns Kuna function addresses with `nm` symbols:
+   $$\Delta = \text{Addr}_{\text{kuna}} - \text{Addr}_{\text{nm}}$$
+   Both absolute and relative keys are saved in `.htre_cache/<sha256>.json`.
+
+### Ghidra Fallback Pipeline
+If Kuna is unavailable, `find_ghidra_headless()` resolves `analyzeHeadless` and runs `DecompileHeadless.java` or `DecompileAll.java` inside temporary isolated projects.
+
+---
+
+## 6. Disassembly & String Cross-Referencing (`disasm_service.py`)
+
+Disassembly is generated via GNU `objdump` using architecture-specific toolchains (`aarch64-linux-gnu-objdump`, `arm-linux-gnueabihf-objdump`, or `objdump`).
 
 ### RIP-Relative String Resolution
-In x86-64 disassembly, RIP-relative addressing (e.g. `lea rax, [rip + 0x2e15] # 0x404020`) is intercepted via regex:
-```python
-rip_rel = re.compile(r'#\s*([0-9a-fA-F]+)\s*<')
+Compilers generate PC-relative addressing to load strings from `.rodata`:
+```text
+  401149:   48 8d 3d b4 0e 00 00    lea    rdi, [rip + 0xeb4] # 402004 <_IO_stdin_used+0x4>
 ```
-Addresses are cross-referenced with `strings -a -t x` output. When a match is found in `.rodata` or `.data`, the literal string is appended directly to the disassembly line as an inline comment:
+`disasm_service.py` intercepts these lines using the regular expression:
+```python
+rip_rel = re.compile(r'#\s*(?:0x)?([0-9a-fA-F]+)(?:\s*<|\s*$)')
+```
+Addresses are cross-referenced with `strings -a -t x <binary>` output. When an offset match is found, the literal string is appended as an inline comment:
 ```text
   401149:   48 8d 3d b4 0e 00 00    lea    rdi, [rip + 0xeb4] # 402004 <_IO_stdin_used+0x4>  ; "Hello World!"
 ```
 
 ---
 
-## 6. Dynamic Emulation, GDB/MI, PTY & Tracing Subsystem (`debug_service.py`, `debug.js`)
+## 7. The Code IDE Architecture: Snippet Saver Engine (`ide.js`, `ide_theme.js`, `ide_db.js`)
 
-HT-RE features a complete, decoupled interactive execution and debugging suite:
+The Code IDE tab embeds the complete multi-file, multi-layout **Snippet Saver** engine, supporting full project creation and toolchain compilation.
 
-### 1. Dual-Stream PTY & GDB/MI Pipe Architecture
-```text
-+------------------------------------------------------------------------------------+
-|                         BACKEND DEBUG SESSION RUNNER                               |
-|                                                                                    |
-|  [ Target Binary ]                                                                 |
-|         ^                                                                          |
-|         | (User-Mode Emulation via PTY)                                            |
-|  [ QEMU Process ] <--- (GDB RSP Protocol: localhost:PORT) ---> [ GDB/MI Process ] |
-|    |           |                                                      |            |
-|    | PTY master| stderr (-strace)                                     | stdout/MI  |
-|    v           v                                                      v            |
-|  [ stdout_q ] [ trace_q ]                                           [ gdb_q ]      |
-+----+-----------+------------------------------------------------------+------------+
-     |           |                                                      |
-     +-----------+-----------------------+------------------------------+
-                                         | JSON Poll Response
-                                         v
-+------------------------------------------------------------------------------------+
-|                                FRONTEND DASHBOARD                                  |
-|  - CPU Registers Table (live hex values + inline mutator)                          |
-|  - Memory & Stack Inspector (paginated hex blocks generated from GDB MI arrays)    |
-|  - GDB Execution Log (decoded octal sequences + clean status events)               |
-|  - Program I/O Terminal (instant stdout/stderr via PTY terminal simulation)        |
-|  - System Call & Socket Activity Log (live strace hooks)                           |
-+------------------------------------------------------------------------------------+
-```
+### Supported Compilers
+Pre-configured in `populateCompilersDropdown()`:
+- `gcc`: Native GCC (C)
+- `g++`: Native G++ (C++)
+- `clang`: Clang (C/C++)
+- `nasm`: NASM (x86/x64 Assembly)
+- `fasm`: FASM (x86/x64 Assembly)
+- `gas`: GNU Assembler `as`
+- `arm-linux-gnueabihf-gcc`: ARM32 GCC Cross-Compiler
+- `arm-linux-gnueabihf-as`: ARM32 GAS Cross-Assembler
+- `aarch64-linux-gnu-gcc`: AArch64 GCC Cross-Compiler
+- `aarch64-linux-gnu-as`: AArch64 GAS Cross-Assembler
+- Custom Toolchain Templates (e.g. `cib` using `{compiler} {options} {input}`)
 
-### 2. The PTY Block-Buffering Hook
-Normally, the C standard library detects when it's being piped into an application instead of a terminal and automatically switches to **block-buffering** (storing thousands of bytes in memory before flushing). This prevents line-by-line inspection of `printf` output.
-HT-RE fixes this by running QEMU inside an isolated Pseudo-Terminal (`pty.openpty()`), forcing the standard library to line-buffer output instantly.
+### Layout Engine
+The IDE supports 7 distinct layout modes via `ideSplitMode`:
+- **`tabs`**: Single editor pane with horizontal tab switching.
+- **`vertical`**: Side-by-side flex panes separated by draggable vertical resizers.
+- **`horizontal`**: Stacked top-to-bottom flex panes separated by draggable horizontal resizers.
+- **`grid`**: Tiling grid dividing space into calculated columns and rows:
+  $$\text{Cols} = \lceil\sqrt{N}\rceil, \quad \text{Rows} = \lceil N / \text{Cols} \rceil$$
+- **`row`**: Infinite horizontal scrolling canvas with configurable pane widths (`ideRowPaneWidth`).
+- **`column`**: Infinite vertical scrolling canvas with configurable pane heights (`ideColPaneHeight`).
+- **`floating`**: Free-form window manager canvas with draggable headers, bottom-right resizing, Z-index elevation, and a **Snap to Grid** calculation button.
 
-### 3. Memory & Stack Inspector
-- Frontend dispatches `-data-read-memory-bytes` with bounds (e.g. `0x400000 64` or `$sp 64`).
-- Backend catches the `^done,memory=` output on the GDB stdout stream via regex parsing:
-  ```python
-  re.finditer(r'\{begin="([^"]+)",offset="[^"]+",end="([^"]+)",contents="([^"]+)"\}', line)
-  ```
-- The frontend dynamically maps these byte hex arrays into physical 16-byte wide columns containing real mapped addresses, hex digits, and rendered ASCII characters.
-
-### 4. Background Register Interception & Live Mutation
-- GDB's verbose `info registers` table is intercepted directly in the Python stream reader (`gdb_stream_reader()`) via regex:
-  ```python
-  reg_pattern = re.compile(r'~"([a-zA-Z0-9_]+)\s+(0x[0-9a-fA-F]+|[0-9]+)')
-  ```
-- Register values are stored in `session_info['registers']` and returned as clean JSON dictionaries on every `/api/debug/poll` request, completely suppressing terminal spam.
-- Editing a register value dispatches `-interpreter-exec console "set $<reg> = <val>"`, synchronizing the mutated CPU state immediately.
-
-### 5. Breakpoint Normalization Engine & PIE Hinting
-In GDB/MI, specifying raw memory addresses to `-break-insert` requires a leading asterisk `*` (e.g. `-break-insert *0x40008b`), whereas function symbols must not have one (e.g. `-break-insert main`). `format_breakpoint_target()` normalizes all addresses transparently.
-The frontend implements an explicit PIE-aware boundary check: if the user types a literal breakpoint below `0x100000` (e.g., `0x11c5`), an alert warns them that the Position Independent Executable will be mapped randomly, suggesting they use a symbol offset (`*main+0x7c`).
+### Persistence & Storage (`ide_db.js`)
+All files, folders, open tab states, window positions, and custom UI themes are stored in browser **IndexedDB** (`HTRE_CodeIDE_DB`). Exporting produces a full JSON snapshot of the workspace, which can be re-imported to restore state on other machines.
 
 ---
 
-## 7. Firmware & Signature Scanner Subsystem (`debug_service.py`, `debug.js`)
+## 8. Air-Gapped Bubblewrap Security & Isolation Model (`sandbox.py`)
 
-HT-RE embeds a signature scanner powered by `binwalk`:
-- **Signature Detection:** Scans the binary for embedded file systems (SquashFS, CramFS, JFFS2), compressed archives (gzip, bzip2, LZMA, Zstandard), and bootloader headers.
-- **Recursive Carving:** Supports recursive extraction (`-e --matryoshka`) into an isolated `_<binary>.extracted` directory.
-- **Extraction File Tree:** Executes `tree -a` against carved artifacts and presents a navigable hierarchical directory tree in the web workspace.
-- **Entropy Analysis:** Executes `binwalk -E` to identify encrypted or compressed payload regions.
-
----
-
-## 8. Ghidra Headless Bridge & AST Stitching (`ghidra_service.py`, `Decompile*.java`)
-
-HT-RE communicates with Ghidra's JVM using `analyzeHeadless` in temporary isolated project directories:
-
-### 1. `DecompileHeadless.java` (Single Function Extraction)
-- **PIE ImageBase Normalization:** Standard Position Independent Executables (PIE) are compiled at base `0x0`, whereas Ghidra loads them at `0x100000` or `0x10000`. The script attempts direct address resolution and falls back to:
-  ```java
-  Address pieAddr = currentProgram.getImageBase().add(rawOffset);
-  targetFunc = getFunctionAt(pieAddr);
-  if (targetFunc == null) targetFunc = getFunctionContaining(pieAddr);
-  ```
-- AST C code is enclosed between parse tags:
-  ```text
-  === GHIDRA_C_START ===
-  <decompiled C code>
-  === GHIDRA_C_END ===
-  ```
-
-### 2. `DecompileAll.java` (Batch Decompilation)
-- Iterates over all program functions using `currentProgram.getFunctionManager().getFunctions(true)`.
-- Outputs structured blocks:
-  ```text
-  === FUNC_START:<absolute_hex>:<relative_hex>:<name> ===
-  <decompiled C code>
-  === FUNC_END ===
-  ```
-- Both absolute virtual addresses and ImageBase-relative offsets are mapped into `results` and saved to the persistent SHA-256 disk cache.
-
-### 3. "All In One" Combined View Construction (`modal.js`)
-When clicking **Show All in One (C/C++)**:
-1. Scans `originalDecompCache` for all functions belonging to the active binary.
-2. **Compiler Artifact Filtering:** Filters out internal compiler helper stubs (e.g. `_dl_relocate_static_pie`, `__libc_csu_init`) and stubs with empty/broken instruction data (`halt_baddata()`). Retains user routines, `frame_dummy`, and `register_tm_clones`.
-3. **Entry Point Pinning:** If `main` exists, `_start` is suppressed. The functions are sorted by virtual address, and `main` (or `_start` if `main` does not exist) is pinned to the **very bottom** of the compilation unit, creating authentic, top-down executable source flow.
-
----
-
-## 9. Persistent SHA-256 Caching Architecture
-
-1. `get_file_hash(path)` reads the ELF binary in 64KB blocks to generate a SHA-256 checksum.
-2. Decompilation results are stored in `.htre_cache/<sha256_hash>.json`.
-3. When `/api/load` is executed, the backend returns the cached dictionary in `data.decomp_cache`.
-4. `binary_loader.js` immediately populates `originalDecompCache[binaryPath + '|||' + addr]`, turning sidebar `[C]` badges active without requiring a connection to Ghidra.
-
----
-
-## 10. Virtual DOM Scroller & Viewport Engine (`scroller.js`, `disassembly.js`)
-
-Rendering 100,000+ lines of assembly in standard browser DOMs causes heavy UI lag. HT-RE uses a high-performance **Virtual Scroller**:
+All dynamic execution (including `bin-debug-friendly`, `strace`, and untrusted toolchain compilations) runs sealed inside Linux kernel namespaces:
 
 ```text
-+-------------------------------------------------------------+
-| Container: overflow-y: auto (Height: e.g. 800px)            |
-|  +-------------------------------------------------------+  |
-|  | Ghost Spacer (Height: lines.length * 20px = 2,000,000px) |
-|  +-------------------------------------------------------+  |
-|  | .vs-viewport (position: absolute; translateY(Y px))    |
-|  |   - Line N-5                                          |
-|  |   - Line N (Visible)                                  |
-|  |   - Line N+40 (Visible)                               |
-|  |   - Line N+45                                         |
-|  +-------------------------------------------------------+  |
-+-------------------------------------------------------------+
+bwrap \
+  --ro-bind /usr /usr \
+  --ro-bind /bin /bin \
+  --ro-bind /lib /lib \
+  --ro-bind /lib64 /lib64 \
+  --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
+  --dev /dev \
+  --proc /proc \
+  --tmpfs /tmp \
+  --bind <temp_workdir> /tmp/work \
+  --unshare-all \
+  --cap-drop ALL \
+  --new-session \
+  --die-with-parent \
+  --chdir /tmp/work \
+  --clearenv \
+  --setenv PATH /usr/bin:/bin:/usr/sbin:/sbin \
+  --setenv TMPDIR /tmp
 ```
 
-### Mathematical Window Calculation
-```javascript
-const scrollTop = this.container.scrollTop;
-const startIndex = Math.max(0, Math.floor(scrollTop / this.lineHeight) - 5);
-const endIndex = Math.min(this.lines.length, startIndex + Math.ceil(this.container.clientHeight / this.lineHeight) + 10);
-```
-Only ~45 DOM nodes exist at any given moment.
-
-### Ghost-Scroll Protection & Real-Time Sync
-- **Constructor Gating (`this.isReady`):** When `VirtualScroller` is instantiated, `container.scrollTop` is set to `initialScroll` *before* enabling the `onscroll` listener. This prevents DOM resets (`innerHTML = ''`) from overwriting saved scroll coordinates with `0`.
-- **Live Real-time Hook (`onScrollerScroll`):** As the user scrolls, `tabScrollPositions[binaryPath + '|||' + currentTab]` updates continuously.
-
-### Snapshot Navigation & 4-Tier Jump Resolver (`disassembly.js`)
-- **Go Back Snapshot Stack:** Clicking jump targets pushes `{ scroll: currentScroll, line: startIndex, addr: addr, bin: binaryPath }` onto `navHistory`. Clicking `◀` restores exact pixel coordinates.
-- **4-Tier Jump Priority:**
-  1. Priority 1: Exact Function Label Header (e.g. `<main>:`, `<_start>:`)
-  2. Priority 2: Function Label containing symbol (e.g. `<main>`)
-  3. Priority 3: Exact Address Match on Disassembly Line (e.g. `401140:`)
-  4. Priority 4: Fallback substring search
+- **Filesystem Isolation:** The host `/home` directory is completely unmounted and invisible.
+- **Network Isolation:** `--unshare-all` unshares the network namespace, providing only an isolated loopback interface.
+- **Privilege Stripping:** `--cap-drop ALL` strips all Linux capabilities (preventing `ptrace`, raw socket creation, or namespace manipulation).
+- **Terminal Injection Protection:** `--new-session` detaches the process from controlling TTYs, preventing `TIOCSTI` terminal injection attacks.
 
 ---
 
-## 11. Floating Multi-Window Desktop Environment & Taskbar Dock (`modal.js`)
+## 9. Pure-Python ELF Parsing & `sstrip` Synthetic Section Repair (`elf_utils.py`)
 
-HT-RE includes a floating Multi-Window Manager (MWM) for side-by-side analysis.
+Standard reverse-engineering tools crash when processing binaries stripped with `sstrip` because the Section Header Table is deleted (`e_shoff = 0`, `e_shnum = 0`).
 
-### Capabilities
-- **Z-Index Layering:** `bringWindowToFront(winId)` increments global `topZIndex` to elevate focused windows.
-- **HTML5 Drag-and-Drop Tab Reordering:** Drag tabs within a window to reorder them, or drag tabs across different windows to merge them.
-- **Tab Detaching ("Pop into New Window"):** Detaches a tab into a new standalone window while preserving the active view state (`asm` vs `decomp`).
-- **Window Controls:**
-  - *Center Window (`🎯 Focus on Middle`):* Centers and resizes window to default geometry.
-  - *Minimize (`_`):* Hides window and activates its icon in the top taskbar dock.
-  - *Maximize (`□`):* Expands window to fill the workspace below the top bar.
-  - *Close (`✕`):* Tears down the window and cleans associated Ace sessions.
-
----
-
-## 12. Ace Editor Integration & Token Context Converters
-
-Each floating window embeds an instance of `Ace.js` with the `vibrant_ink` theme.
-
-### Live Memory Sync & Token Inspection
-- **Live Session Persistence:** Edits are tracked in `userEditedDecompCache[binaryPath + '|||' + cleanId]`.
-- **Token Right-Click Converter:** Right-clicking any hexadecimal (`0x...`) or decimal integer inside the editor opens a contextual menu allowing immediate inline replacement to Hexadecimal, Decimal, or ASCII format.
-- **Double-Click Symbol Navigation:** Double-clicking any function identifier resolves the symbol from `globalFunctions` and opens it in a new window tab.
+### The Synthetic Section Reconstruction Algorithm
+When an `sstrip`ped binary is detected:
+1. `parse_elf()` reads `PT_LOAD` program headers directly to identify the executable code segment (`PF_X`) and writable data segment (`PF_W`).
+2. `reconstruct_sstripped_sections()` creates a temporary copy in `/tmp/work/target_bin`.
+3. It constructs a new `.shstrtab` containing `\x00.text\x00.data\x00.shstrtab\x00`.
+4. It appends 4 synthetic section headers (`NULL`, `.text`, `.data`, `.shstrtab`) to the end of the file past the last `PT_LOAD` segment so no runtime virtual addresses shift.
+5. It updates the ELF header fields `e_shoff`, `e_shentsize`, `e_shnum = 4`, and `e_shstrndx = 3`.
+GDB's BFD loader can then disassemble, set breakpoints, and read symbols without modifying the original binary on disk.
 
 ---
 
-## 13. Embedded Multi-File C/C++ & Assembly IDE (`patch.js`, `patch_service.py`)
+## 10. Autonomous Execution Mapping & Lifecycle Heap Dumping
 
-HT-RE embeds a full-featured code editor and compilation pipeline:
+### Execution Mapping (`--map`)
+`run_execution_mapper()` steps through instructions, recording:
+- Target instruction mnemonics, addresses, and operand classifications (`jump`, `call`, `ret`, `mem`).
+- General-purpose register values and string dereferences (`DEREF: RDI->'secret'`).
+- Active stack frames and byte-level diffs (`STACK CHANGED`).
+- System call entry and exit parameters via GDB `catch syscall`.
+- Interactive Stdin Support: Supports multi-line pre-queued input (using `\n`) and live modal prompt overlays in the UI.
+- Safety bounds: Enforces a 250 MB directory cap (`FolderSizeGuard`) and a 2,000,000 instruction limit to prevent disk exhaustion from infinite loops.
+
+### Lifecycle Heap Dumping (`heap_dump.py`)
+To prevent binaries from hiding secrets in temporary heap allocations:
+1. **Pre-Stdin Trap:** Catches kernel `sys_read` on `fd == 0`, snapshotting `[heap]` before inputs are processed.
+2. **Post-Stdin Anti-Wipe Traps:** Installs breakpoints on `strcmp`, `strncmp`, `memcmp`, `explicit_bzero`, `__explicit_bzero_chk`, `free`, and `exit_group`.
+3. Whenever an anti-wipe breakpoint triggers from the main binary, `[heap]` is snapshotted immediately before memory is scrubbed or freed, deduplicating up to 16 distinct states into `heap.bin` and `heap.strings.txt`.
+
+---
+
+## 11. Dynamic Stack & Register String Recovery (`stack_strings.py`)
+
+Static `strings <bin>` only inspects `.rodata`. Obfuscated binaries that decode secrets onto the stack or pass pointers in registers leave no static trace.
+1. `stack_strings.py` parses `full_recording.txt` or `full_trace.txt`.
+2. It parses hex rows from stack dumps and merges string values captured from register dereferences (`DEREF`).
+3. **Prefix Collapsing:** Progressive byte-by-byte string constructions (`c` $\rightarrow$ `cr` $\rightarrow$ `cra` $\rightarrow$ `crackme123`) are collapsed into the final surviving string.
+4. Output is saved to `<target>_all_stacks.bin` and `<target>_stack_strings.txt` with discovery event timestamps.
+
+---
+
+## 12. Virtual DOM Scroller Engine (`scroller.js`)
+
+Rendering 100,000+ lines of disassembly in standard browser DOMs causes severe rendering lag. `VirtualScroller` recycles DOM nodes dynamically:
 
 ```text
-+------------------------------------------------------------------------------------+
-|                                IDE Split Layout                                    |
-|  +---------------------------+  +-----------------------------------------------+  |
-|  | Project Files (Sidebar)   |  | Code Editor (Ace.js vibrant_ink)              |  |
-|  | - main.c (active)         |  | Language / Compiler Selectors                 |  |
-|  | - exploit.asm             |  | Compiler Flags Matrix Checkboxes              |  |
-|  +---------------------------+  +-----------------------------------------------+  |
-|  | Compiled Binaries List    |  | Output Terminal (stdout / stderr)             |  |
-|  | - compiled_1787740120.bin |  | [⚡ COMPILE] Button                           |  |
-|  +---------------------------+  +-----------------------------------------------+  |
-+------------------------------------------------------------------------------------+
+┌─────────────────────────────────────────────────────────────┐
+│ Container: overflow-y: auto (Height: e.g. 800px)            │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │ Ghost Spacer (Height: lines.length * lineHeight px)   │  │
+│  └───────────────────────────────────────────────────────┘  │
+│  ┌───────────────────────────────────────────────────────┐  │
+│  │ .vs-viewport (position: absolute; translateY(Y px))   │  │
+│  │   Visible rendered DOM rows (~45 nodes only)          │  │
+│  └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-### Compiler Configurations & Execution (`patch_service.py`)
-- **Languages Supported:** C, C++, x86/x64 Assembly (NASM, FASM, GAS), ARM32 Assembly, AArch64 Assembly.
-- **Flags Matrix:** Interactive checkboxes for `-static`, `-pie`, `-fPIE`, `-fPIC`, `-m32`, `-m64`, `-O0`..`-O3`, `-Os`, `-Wall`, `-g`, `-z execstack`, `-z noexecstack`, `-z relro`, `-z now`, etc.
-- **Execution Sandboxing:** Compilations execute in isolated temporary directories (`tempfile.TemporaryDirectory()`). Resulting binaries are copied to `.htre_uploads/` with executable rights (`0o755`) and added to the **Compiled Binaries** list with instant workspace loading.
-- **State Persistence:** `ideFiles`, `activeIdeFile`, and `compiledBinariesList` are serialized in browser `localStorage`.
+### Window Calculation
+$$\text{startIndex} = \max\left(0, \left\lfloor \frac{\text{scrollTop}}{\text{lineHeight}} \right\rfloor - 5\right)$$
+$$\text{endIndex} = \min\left(\text{lines.length}, \text{startIndex} + \left\lceil \frac{\text{clientHeight}}{\text{lineHeight}} \right\rceil + 10\right)$$
+Only ~45 DOM nodes exist in the tree at any time. When font size zooms (`A-` / `A+`), `setLineHeight()` recalculates spacer heights and rescales scroll positions smoothly without line drift.
 
 ---
 
-## 14. CPU Memory Emulation & IEEE 754 Converter Engine (`converter.js`)
+## 13. Floating Multi-Window Desktop (MWM) (`modal.js`)
 
-Simulates physical CPU registers and numerical representations:
-
-### Mathematical Precision
-- **`BigInt` Core:** Numerical conversions are processed internally in `BigInt` to prevent JavaScript 64-bit float precision loss on integers exceeding $2^{53} - 1$.
-- **Boundary Clamping:** `BigInt.asUintN(bits, val)` and `BigInt.asIntN(bits, val)` enforce overflow and sign-extension across `Int8`, `UInt8`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Int64`, and `UInt64`.
-- **Float16 (Half Precision):** Full bitwise IEEE 754 half-precision converter:
-  ```javascript
-  function float16ToNumber(h) {
-      let s = (h & 0x8000) >> 15;
-      let e = (h & 0x7C00) >> 10;
-      let f = h & 0x03FF;
-      if (e === 0) return (s ? -1 : 1) * Math.pow(2, -14) * (f / Math.pow(2, 10));
-      if (e === 0x1F) return f ? NaN : ((s ? -1 : 1) * Infinity);
-      return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / Math.pow(2, 10));
-  }
-  ```
-- **Float32 / Float64:** Uses native `DataView` with binary `ArrayBuffer` allocations.
-- **Input Character Sanitization:** `blockInvalidInput()` intercepts keypresses and sanitizes inputs live according to numerical base.
+Double-clicking any function opens an independent floating window managed by a window manager engine:
+- **Z-Index Layering:** Focused windows increment `topZIndex` and elevate above others.
+- **Tab Merging & Detaching:** Drag tabs between windows to merge them, or right-click to "Pop into New Window".
+- **Ace Editor Synchronization:** Each window embeds an Ace Editor instance syncing edits to `userEditedDecompCache[binaryPath + '|||' + addr]`.
+- **Token Converter:** Right-clicking hex or decimal literals allows inline conversion to Hex, Decimal, or ASCII.
 
 ---
 
-## 15. Infinite Spawnable RE Scientific Calculators (`converter.js`)
+## 14. Multi-Project Workspace Serialization (`binary_loader.js`, `state.js`)
 
-Spawn unlimited side-by-side calculators with isolated calculation stacks.
-
-### Features
-- **Prefix-Free Hex Interception:** Equations containing raw hex values (e.g. `4A00 + FF`) are automatically intercepted via regex and rewritten as valid hex literals before AST evaluation in `math.js`.
-- **Bit-Width Bounding:** Dropdown selection for `Unlimited (Float)` (default), `8-bit`, `16-bit`, `32-bit`, or `64-bit`.
-- **Base Output Modes:** Real-time toggling between Decimal, Hexadecimal, and Binary.
-- **Custom Reverse Engineering Functions:**
-  - `bswap32(x)` / `bswap64(x)`: Reverses byte endianness.
-  - `rol(val, shift, width)`: Rotates bits left across specified bit widths.
-  - `ror(val, shift, width)`: Rotates bits right across specified bit widths.
-- **Interactive History:** Clicking any past calculation in the history log restores the expression to the calculator screen.
+When switching between Binary A and Binary B:
+1. `saveCurrentProjectState()` serializes:
+   - Active view tab name (`activeTab`).
+   - Exact scroll position of the active view into `openProjects[A].scrolls[currentTab]`.
+   - Complete debug state (sandbox options, record toggles, arguments, font sizes).
+   - Complete converter state and all active calculators.
+2. The scroller for Binary A is flagged inactive (`isReady = false`) to prevent teardown events from leaking scroll positions.
+3. Binary B's context is loaded and its saved scroll positions, converter state, and floating windows are restored without re-fetching static disassembly from the backend.
 
 ---
 
-## 16. Multi-Encoding Strings & Found Strings Engine (`strings.js`, `converter.js`)
+## 15. RE Scientific Calculators & Multi-Encoding Converter Engine (`converter.js`)
 
-### Multi-Encoding String Engine
-- **UTF-8 / ASCII:** Encoded/decoded using `TextEncoder` and `TextDecoder('utf-8')`.
-- **UTF-16LE (Windows Wide Strings):** Encoded by packing 16-bit character codes into low/high byte pairs; decoded via `TextDecoder('utf-16le')`.
-- **ANSI (Windows-1252):** Decoded via `TextDecoder('windows-1252')`.
-
-### Found Strings Resolver (`strings.js`)
-Cross-references `strings -a -t x` with `objdump -D` disassembly text. RIP-relative instructions referencing data sections are resolved and presented in a table with direct jump links to instruction offsets.
+Simulates physical CPU registers and data types using JavaScript `BigInt`:
+- **Boundary Clamping:** `BigInt.asUintN(bits, val)` and `BigInt.asIntN(bits, val)` enforce overflow across Int8–Int64 and UInt8–UInt64.
+- **Float16 (Half Precision):** Implements bitwise IEEE 754 half-precision decoding and encoding.
+- **Float32 & Float64:** Uses native binary `ArrayBuffer` allocations with `DataView`.
+- **RE Functions:** Injects `bswap32`, `bswap64`, `rol`, and `ror` into the `math.js` parser.
+- **Prefix-Free Hex:** Auto-rewrites raw hex values (`4A00 + FF`) to valid hex literals (`0x4A00 + 0xFF`).
+- **Multi-Encoding Strings (`updateStrConv`):**
+  - **UTF-8 / ASCII:** Encoded via `TextEncoder` and decoded via `TextDecoder('utf-8')`.
+  - **UTF-16LE:** Decoded via `TextDecoder('utf-16le')` and encoded via 16-bit shift/mask (`(code & 0xFF)` and `((code >> 8) & 0xFF)`).
+  - **ANSI (Windows-1252):** Decoded via `TextDecoder('windows-1252')` and encoded byte-by-byte.
 
 ---
 
-## 17. Dis/Assembler Tool & `binpatch` Integration (`patch.js`, `patch_service.py`)
-
-### Dis/Assembler
-Provides bi-directional translation between assembly mnemonics (`mov r1, #55` or `xor eax, eax`) and raw machine code bytes (`e3 a0 10 37` / `31 c0`) for `x86-64`, `ARM`, and `AArch64`.
+## 16. Binary Patching, Search & Custom Toolchain Pipeline (`patch.js`, `patch_service.py`)
 
 ### `binpatch` Interface
-Direct visual wrapper for `binpatch`:
-- **Write Mode:** Overwrites bytes at offsets (`-o`) or virtual addresses (`-va`) with automatic `.bak` backup creation.
-- **Find Mode:** Executes exact (`-f`) or heuristic wildcard (`-fh`) byte pattern scans.
-- **Resolve Mode:** Disassembles logic blocks at offsets or entry points (`-m`, `-e`) with "Stream Until Return" (`-r`) options.
-- **Backup Manager:** Lists, restores, and deletes binary backup files (`🗑`).
+Provides a visual interface to the `binpatch` CLI:
+- **Write Mode:** Patches bytes at offsets (`-o`) or virtual addresses (`-va`) with automatic `.bak` backup files.
+- **Search Modes:** Runs exact (`-f`) or heuristic wildcard substring searches (`-fh`).
+- **Resolve Mode:** Disassembles logic blocks at offsets or auto-resolved entry points (`-m` main, `-e` entry) with architecture-aware "Stream Until Return" (`-r`).
+- **Immediate Cache Invalidation:** Applying a patch automatically invalidates disassembly, hex dump, and string caches for the active binary, reloading views immediately.
+
+### Code IDE Compilation Pipeline (`backend/patch_service.py`)
+1. Staged files are written to a temporary build directory preserving their original file extensions (e.g., `main.c`, `exploit.asm`).
+2. If a custom template is selected (such as `cib` using `{compiler} {options} {input}`), placeholders are substituted dynamically.
+3. Successful compilation produces an executable saved to `.htre_uploads/<filename>_compiled_<timestamp>`, which is automatically registered in the **Compiled Binaries** list for one-click workspace loading.
 
 ---
 
-## 18. Granular JSON Workspace Exporter (`export.js`, `export_service.py`)
+## 17. Engineering Post-Mortem: Solved Architectural Edge Cases
 
-Exports complete analysis sessions into structured JSON archives.
+### Case 1: Ace Editor Mouse Selection Misalignment in Code IDE
+* **Symptom:** In the Code IDE tab, clicking or dragging with the mouse selected text at incorrect, distorted character coordinates.
+* **Root Cause:** Two conflicting CSS behaviors:
+  1. `panel.style.zoom = ideCurrentSettings.appZoom` placed CSS `zoom` on a child container (`#idePanel`), distorting Ace's `getBoundingClientRect()` vs. `e.clientX/Y` calculations.
+  2. Global `* { box-sizing: border-box; }` in `main.css` leaked into `.ace_editor`, causing Ace to calculate character widths using `content-box` while rendering text with `border-box`.
+* **Resolution:** Removed CSS `zoom` from `#idePanel` (handling editor zoom cleanly via `editor.setFontSize(px)`) and added explicit box-sizing isolation:
+  ```css
+  #idePanel .ace_editor, #idePanel .ace_editor * { box-sizing: content-box !important; }
+  ```
 
-### Export Pipeline
-1. **Selection Matrix:** Checkbox matrix allowing independent selection of ELF headers, section headers, resolved strings, raw strings, bounded hex dumps, custom binpatch runs, per-function disassembly, and decompiled C/C++ source.
-2. **Bypass Acceleration:** Decompiled sources are pulled directly from the SHA-256 disk cache (`.htre_cache/`), completely bypassing Ghidra during export generation.
-3. **Payload Download:** Serializes the compiled dictionary and triggers a browser file download.
+### Case 2: Disassembly Hidden on `-O0 -fPIE -pie` + `sstrip`ped Binaries
+* **Symptom:** Binaries stripped with `sstrip` showed empty disassembly in HT-RE, despite being visible in `binpatch`.
+* **Root Cause:**
+  1. Frontend option mismatch: JavaScript sent `sections: "all"`, while Python checked `all_sections`.
+  2. `get_elf_load_addr()` skipped `vaddr == 0` on PIE binaries and grabbed `PT_LOAD[1]` (`0x1000`), passing `--adjust-vma=0x1000` and shifting addresses by an extra `+0x1000`.
+* **Resolution:** Normalized options handling, computed the true load delta:
+  $$\Delta = p\_vaddr - p\_offset$$
+  and preserved valid `objdump -D` output.
+
+### Case 3: Stray `.png` Files and `extractions/` Left in Repo Root by Binwalk
+* **Symptom:** Running entropy scans (`-E`) generated PNG graphs (e.g. `main_c_compiled_1795791081.png`) and `extractions/` in the project root.
+* **Root Cause:** `binwalk -E` and `-e` write files to the current working directory of the calling process by default.
+* **Resolution:** Sandboxed binwalk execution inside temporary directories (`tempfile.TemporaryDirectory()`), converted generated entropy PNGs to in-memory base64 strings for browser preview, and immediately deleted image files from disk.
+
+### Case 4: Strace Exiting Immediately on Binaries with `stdin`
+* **Symptom:** Running sandboxed strace exited immediately without waiting for input on programs calling `fgets` or `scanf`.
+* **Root Cause:** `trace_start` passed `close_eof: !stdinInput`, closing `stdin` on launch whenever pre-queued input was empty.
+* **Resolution:** Kept `stdin` open by default (`close_eof: false`), implemented interactive input streaming over the PTY, and added dedicated **Send Stdin** and **Send EOF** buttons.
+
+### Case 5: Broken Strace Resizer in Frontend
+* **Symptom:** Dragging the vertical divider in the Strace tab caused layout jumps.
+* **Root Cause:** Both `data-prev` and `data-next` attributes pointed to the outer container `#trace-pane-top`.
+* **Resolution:** Corrected targets to `#dbg-strace-out` and `#dbg-strace-net` and added horizontal resizer bindings.
 
 ---
 
-## 19. Workflow Activity Tracking & Export Subsystem (`state.js`, `server.py`)
+## 18. License
 
-When `invasive = true`, HT-RE logs all structural reverse engineering interactions.
-
-### The Purpose of Workflow Tracking
-Unlike telemetry, these logs are never sent back to any master server. They reside locally in your browser memory and are flushed to `tracking.json`. This tool exists to allow analysts to export their exact thought process.
-
-By clicking the **🕵 Export Tracking** button, analysts can supply their exported JSON directly to Large Language Models (like DeepSeek, ChatGPT, or Claude) to ask questions like:
-- *"Given my recent breakpoints and modifications to $rax, did I accidentally bypass the authentication check?"*
-- *"Reconstruct my reverse engineering methodology based on my tab history."*
-
-It also allows peer sharing to educate junior reverse engineers on the logical steps taken to unpack or patch a binary.
-
-### Disabling the Tracker
-To disable the tracker entirely, open `static/js/state.js` and on line 51:
-```javascript
-const invasive = false; // Set to false to disable
-```
+This project is open-source software licensed under the **GNU General Public License v3.0 (GPLv3)**.

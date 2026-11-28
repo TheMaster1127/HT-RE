@@ -35,6 +35,13 @@ let openProjects = {};
 const reMnemonic = /\b(mov|lea|call|ret|push|pop|xor|add|sub|cmp|test|jmp|je|jne|jz|jle|jge|ja|jb|jbe|nop)\b/g;
 const reReg = /%?(rax|rbx|rcx|rdx|rsi|rdi|rbp|rsp|r8|r9|r10|r11|r12|eax|ebx|ecx|edx|esi|edi|ebp|esp|al|bl|cl|dl|sil|dil|bpl|spl)\b/g;
 
+
+
+// INVASIVE TRACKING FEATURE
+const invasive = true; 
+let trackingData = [];
+let tabStartTime = Date.now();
+
 function escapeHTML(str) {
     if (!str) return "";
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
@@ -47,10 +54,7 @@ function getCleanId(addr) {
     return addr.toString().replace(/^(0x)?0*/i, '') || '0';
 }
 
-// INVASIVE TRACKING FEATURE
-const invasive = true; 
-let trackingData = [];
-let tabStartTime = Date.now();
+
 
 function trackAction(action, details = {}) {
     if (!invasive) return;

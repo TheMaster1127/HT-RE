@@ -664,39 +664,40 @@ async function loadWindowDecomp(winId) {
     if (cleanAddr === 'COMBINED') {
         textToLoad = `// =========================================\n// COMBINED DECOMPILATION: ${targetBinary.split('/').pop()}\n// =========================================\n\n`;
         
-        let combinedMap = new Map();
+        let codeMap = new Map();
         let hasMain = false;
         
         Object.keys(originalDecompCache).forEach(k => {
-            if (k.startsWith(targetBinary + '|||') && !k.endsWith('|||COMBINED')) {
-                const addrClean = k.split('|||')[1];
-                const gFunc = globalFunctions.find(gf => getCleanId(gf.addr) === addrClean);
-                const code = originalDecompCache[k];
-                
-                if (code.includes('WARNING: Control flow encountered bad instruction data')) return;
-                if (code.replace(/\s/g, '').length < 30) return;
-                
-                const fName = gFunc ? gFunc.name : "unknown_function";
-                if (fName === 'main') hasMain = true;
-                
-                combinedMap.set(addrClean, { addr: "0x" + addrClean, name: fName, code: code });
+            if (!k.startsWith(targetBinary + '|||')) return;
+            if (k.endsWith('|||COMBINED') || k.endsWith('|||BATCH_COMPLETE')) return;
+            
+            const addrClean = k.split('|||')[1];
+            const code = originalDecompCache[k];
+            
+            if (code === "true" || code.includes('WARNING: Control flow encountered bad instruction data')) return;
+            
+            const gFunc = globalFunctions.find(gf => getCleanId(gf.addr) === addrClean);
+            const fName = gFunc ? gFunc.name : "unknown_function";
+            if (fName === 'main') hasMain = true;
+            
+            // Deduplicate PIE Abs/Rel offsets strictly by Code Content!
+            if (codeMap.has(code)) {
+                // Only overwrite if the new match actually found a real symbol name from nm
+                if (fName !== 'unknown_function') {
+                    codeMap.set(code, { addr: addrClean, name: fName, code: code });
+                }
+            } else {
+                codeMap.set(code, { addr: addrClean, name: fName, code: code });
             }
         });
 
-        let filteredFuncs = Array.from(combinedMap.values()).filter(f => {
-            if (['main', '_start', 'frame_dummy'].includes(f.name) || f.name.includes('register_tm_clones')) return true;
-            if (f.name.startsWith('_')) return false; 
-            return true;
-        });
-
-        if (hasMain) {
-            filteredFuncs = filteredFuncs.filter(f => f.name !== '_start');
-        }
-
+        // The user explicitly requested ALL functions to be preserved! 
+        // We filter unique names, but we intentionally allow multiple 'unknown_function's to stay.
         let uniqueNames = new Set();
         let finalFuncs = [];
-        for (let f of filteredFuncs) {
-            if (uniqueNames.has(f.name)) continue;
+        
+        for (let f of codeMap.values()) {
+            if (uniqueNames.has(f.name) && f.name !== 'unknown_function') continue;
             uniqueNames.add(f.name);
             finalFuncs.push(f);
         }
@@ -710,14 +711,14 @@ async function loadWindowDecomp(winId) {
                 if (a.name === 'main') return 1;
                 if (b.name === 'main') return -1;
             }
-            return parseInt(a.addr) - parseInt(b.addr);
+            return parseInt(a.addr, 16) - parseInt(b.addr, 16);
         });
 
         if (finalFuncs.length === 0) {
-            textToLoad += "// No valid user functions found. Please click '⚡ Decompile All' first.";
+            textToLoad += "// No valid functions found. Please click '⚡ Decompile All' first.";
         } else {
             finalFuncs.forEach(f => {
-                textToLoad += `/* --- ${f.name} (${f.addr}) --- */\n`;
+                textToLoad += `/* --- ${f.name} (0x${f.addr}) --- */\n`;
                 textToLoad += f.code + "\n\n";
             });
         }

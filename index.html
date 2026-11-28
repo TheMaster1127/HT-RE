@@ -4,9 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>⚡⚡ HT-RE</title>
-    <!-- ACE EDITOR CDN -->
+    <!-- ACE EDITOR CDN + EXTENSIONS -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ace.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-modelist.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/ext-language_tools.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/keybinding-vim.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/keybinding-emacs.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/keybinding-vscode.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.32.7/keybinding-sublime.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.min.js"></script>
+
+    <!-- XTERM.JS CDN (For Real High-Contrast Terminal TUI) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+
     <!-- MODULAR CSS -->
     <link rel="stylesheet" href="static/css/main.css">
     <link rel="stylesheet" href="static/css/modal.css">
@@ -42,7 +54,11 @@
         <div class="sidebar" id="sidebar">
             <div class="sidebar-header">
                 <h3>📂 FUNCTIONS</h3>
-                <button id="btnDecompAll" class="btn-decomp-all" onclick="startBatchDecomp()" title="Run Ghidra batch decompilation on all functions">⚡ Decompile All</button>
+                <div style="display:flex; gap:4px; align-items:center;">
+                    <button class="dbg-zoom-btn" onclick="changeFunctionsFontSize(-1)" title="Decrease Functions Font Size">A-</button>
+                    <button class="dbg-zoom-btn" onclick="changeFunctionsFontSize(1)" title="Increase Functions Font Size">A+</button>
+                    <button id="btnDecompAll" class="btn-decomp-all" onclick="startBatchDecomp()" title="Run batch decompilation (Kuna / Ghidra fallback)">⚡ Decompile All</button>
+                </div>
             </div>
             <div style="padding: 5px; background: #0a0a0a; border-bottom: 1px solid #333; display: flex; flex-direction: column; gap: 5px;">
                 <input type="text" id="funcSearch" class="func-search" placeholder="Search functions..." onkeyup="filterFunctions()" style="border: none;">
@@ -88,17 +104,31 @@
                 <button class="tab-btn" onclick="runCmd('objdump-R', 'relocs')">Relocs</button>
                 <button class="tab-btn" onclick="runCmd('strings', 'strings')">Strings</button>
                 <button class="tab-btn" onclick="loadFoundStrings()">Found Strings</button>
-                <button class="tab-btn dbg-btn" onclick="showDebugUI()">Run / Trace / Hook</button>
+                <button class="tab-btn dbg-btn" onclick="showDebugUI()">Run / Trace / Hook / Debug</button>
                 <button class="tab-btn patch-btn" onclick="showPatchUI()">Patch/Find (binpatch)</button>
                 <button class="tab-btn asm-btn" onclick="showAsmUI()">Dis/Assembler</button>
-                <button class="tab-btn ide-btn" onclick="showIdeUI()">C/C++ IDE</button>
+                <button class="tab-btn ide-btn" onclick="showIdeUI()">Code IDE</button>
                 <button class="tab-btn conv-btn" onclick="showConvUI()">Data / Calc</button>
                 <button class="tab-btn ascii-btn" onclick="showAsciiUI()">ASCII Table</button>
+                <div style="margin-left: auto; display: flex; gap: 4px; align-items: center;">
+                    <span style="font-size: 0.78em; color: #888;">Font:</span>
+                    <button class="dbg-zoom-btn" onclick="changeActiveTabFontSize(-1)" title="Decrease Current Tab Font Size">A-</button>
+                    <button class="dbg-zoom-btn" onclick="changeActiveTabFontSize(1)" title="Increase Current Tab Font Size">A+</button>
+                </div>
             </div>
             
             <div id="bar-jump" class="sub-toolbar">
-                Jump Address/Offset: <input type="text" id="jumpInput" placeholder="e.g. 0x4011cd" onkeydown="if(event.key==='Enter') executeJump()">
+                <span id="jumpLabel">Jump Address/Offset:</span>
+                <input type="text" id="jumpInput" placeholder="e.g. 0x4011cd" onkeydown="if(event.key==='Enter') executeJump()" style="width: 110px;">
                 <button onclick="executeJump()">Go</button>
+                <span id="disasmRangeControls" style="display:inline-flex; align-items:center; gap:10px;">
+                    <span style="border-left: 1px solid #444; height: 20px; margin: 0 5px;"></span>
+                    Start: <input type="text" id="disasmStartAddr" placeholder="e.g. 0x4000bd" style="width: 90px;" onkeydown="if(event.key==='Enter') loadDisasm(true)">
+                    Stop: <input type="text" id="disasmStopAddr" placeholder="e.g. 0x4000e7" style="width: 90px;" onkeydown="if(event.key==='Enter') loadDisasm(true)">
+                    <label class="inline-check" style="color:#aaa;" title="Treat input as Virtual Address (translates to file offset if disabled)"><input type="checkbox" id="disasmIsVa" checked> -va</label>
+                    <label class="inline-check" style="color:#aaa;" title="Automatically strip ELF headers if Start is empty"><input type="checkbox" id="disasmAutoDetect" checked> Auto-Detect</label>
+                    <button onclick="loadDisasm(true)">Reload</button>
+                </span>
             </div>
             
             <div id="bar-search" class="sub-toolbar">
@@ -125,167 +155,192 @@
             <div id="windowHeaderContextMenu" class="context-menu"></div>
             <div id="tabContextMenu" class="context-menu"></div>
 
-            <!-- Redesigned Run / Trace / Hook Panel -->
-            <div id="debugPanel" class="bp-container" style="padding: 10px;">
-                <!-- TOP CONTROL BAR -->
-                <div class="dbg-top-bar">
-                    <div class="dbg-btn-group">
-                        <button class="dbg-action-btn dbg-btn-run" onclick="startDebugger()" title="Start QEMU/GDB session">▶ Start</button>
-                        <button class="dbg-action-btn dbg-btn-cont" onclick="sendGdbCmd('-exec-continue')" title="Continue execution">⏭ Continue</button>
-                        <button class="dbg-action-btn dbg-btn-step" onclick="sendGdbCmd('-exec-step-instruction')" title="Single instruction step into">⬇ Step In</button>
-                        <button class="dbg-action-btn dbg-btn-next" onclick="sendGdbCmd('-exec-next-instruction')" title="Step over call">⤵ Step Over</button>
-                        <button class="dbg-action-btn dbg-btn-stop" onclick="stopDebugger()" title="Kill session">⏹ Stop</button>
+            <!-- REAL NATIVE TUI DEBUGGER & COCKPIT -->
+            <div id="debugPanel" class="bp-container" style="padding: 8px;">
+                <!-- SUB-TABS + SHARED SANDBOX/ARGS/FONT BAR -->
+                <div class="dbg-shared-header">
+                    <div class="dbg-subtabs" style="margin-bottom:0; border-bottom:none;">
+                        <div class="dbg-subtab active" onclick="switchDbgSubTab('live', this)">🖥 Real Native TUI</div>
+                        <div class="dbg-subtab" onclick="switchDbgSubTab('mapper', this)">🗺 Execution Mapper (--map)</div>
+                        <div class="dbg-subtab" onclick="switchDbgSubTab('heap', this)">🧲 Lifecycle Heap Dumper</div>
+                        <div class="dbg-subtab" onclick="switchDbgSubTab('strings', this)">🧵 Stack & Reg Strings + Recordings</div>
+                        <div class="dbg-subtab" onclick="switchDbgSubTab('trace', this)">🌐 Strace & 📦 Binwalk</div>
                     </div>
 
-                    <div class="dbg-toggle-group">
-                        <label class="inline-check" style="color: #ffeb73; font-weight: bold;">
-                            <input type="checkbox" id="dbg-use-qemu" checked onchange="toggleQemuWarning(this)"> Emulate with QEMU
+                    <div class="dbg-shared-opts">
+                        <span style="color:#888; font-size:0.85em;">Args (-A):</span>
+                        <input type="text" id="dbg-target-args" placeholder='e.g. -v "arg 1"' style="width:140px; height:26px;">
+                        <label class="inline-check" style="color: #00ffcc; font-weight: bold;" title="Air-gapped Bubblewrap sandbox (/home hidden, zero internet)">
+                            <input type="checkbox" id="dbg-use-sandbox" checked onchange="toggleSandboxWarning(this)"> 🔒 Bubblewrap
                         </label>
-                        <label class="inline-check">
-                            <input type="checkbox" id="dbg-chk-syscalls" checked> Trace Syscalls
-                        </label>
-                        <label class="inline-check">
-                            <input type="checkbox" id="dbg-chk-network" checked> Trace Network / Sockets
-                        </label>
-                        <label class="inline-check">
-                            <input type="checkbox" id="dbg-chk-timestamps" checked> Timestamps
-                        </label>
-                    </div>
-
-                    <div class="dbg-font-group">
-                        <span style="font-size:0.8em; color:#888;">Font:</span>
-                        <button class="dbg-zoom-btn" onclick="changeTerminalFontSize(-1)">A-</button>
-                        <button class="dbg-zoom-btn" onclick="changeTerminalFontSize(1)">A+</button>
+                        <div class="dbg-font-group">
+                            <span style="font-size:0.82em; color:#888;">Font:</span>
+                            <button class="dbg-zoom-btn" onclick="changeTerminalFontSize(-1)">A-</button>
+                            <button class="dbg-zoom-btn" onclick="changeTerminalFontSize(1)">A+</button>
+                        </div>
                     </div>
                 </div>
 
-                <!-- MAIN DEBUG LAYOUT GRID -->
-                <div class="dbg-workspace-grid">
-                    
-                    <!-- LEFT COLUMN: Registers, Breakpoints, & Memory Inspector -->
-                    <div class="dbg-col dbg-sidebar-col">
-                        <!-- Breakpoint Box -->
-                        <div class="dbg-card">
-                            <div class="dbg-card-header">
-                                <span>🛑 Breakpoints</span>
-                            </div>
-                            <div style="display:flex; gap: 4px; padding: 6px; background: #111; border-bottom: 1px solid #222;">
-                                <input type="text" id="dbg-bp-input" placeholder="e.g. *main+0x7c or 0x401140" style="flex:1; height: 26px;" title="Tip: If the binary is PIE, use relative offsets like *main+0x7c instead of low numbers like 0x11c5!" onkeydown="if(event.key==='Enter') addBreakpoint()">
-                                <button onclick="addBreakpoint()" style="height: 26px; padding: 0 8px; background: #ff4444; color: #fff; border:none;">+ Add</button>
-                            </div>
-                            <div id="dbg-bp-list" class="dbg-bp-list">
-                                <div style="color:#666; font-style:italic; padding:6px;">No breakpoints set.</div>
-                            </div>
+                <!-- SUB-TAB 1: REAL NATIVE TUI SCREEN -->
+                <div id="dbg-sub-live" class="dbg-subpanel active">
+                    <div class="dbg-top-bar">
+                        <div class="dbg-btn-group">
+                            <button class="dbg-action-btn dbg-btn-run" onclick="startNativeTui(false)" title="Launch real bin-debug-friendly session paused at _start">▶ Launch Debugger</button>
+                            <button class="dbg-action-btn dbg-btn-main" onclick="startNativeTui(true)" title="Launch directly to main()">🎯 Launch (main)</button>
+                            <button class="dbg-action-btn dbg-btn-cont" onclick="tuiSend('c\n')" title="Continue (c)">⏭ Continue (c)</button>
+                            <button class="dbg-action-btn dbg-btn-step" onclick="tuiSend('s\n')" title="Step In (s)">⬇ Step In (s)</button>
+                            <button class="dbg-action-btn dbg-btn-next" onclick="tuiSend('n\n')" title="Step Over (n)">⤵ Step Over (n)</button>
+                            <button class="dbg-action-btn dbg-btn-skip" onclick="tuiSend('skip\n')" title="Finish current function and return to caller">⤴ Skip Fn</button>
+                            <button class="dbg-action-btn dbg-btn-view" onclick="tuiSend('view max\n')" title="Switch to full stationary live dashboard">👁 view max</button>
+                            <button class="dbg-action-btn dbg-btn-stop" onclick="stopNativeTui()" title="Terminate debugger process">⏹ Stop</button>
                         </div>
-
-                        <!-- Live Registers Box -->
-                        <div class="dbg-card" style="flex: 1; min-height: 280px; margin-top: 10px;">
-                            <div class="dbg-card-header">
-                                <span>⚙ CPU Registers</span>
-                                <button onclick="fetchRegisters()" style="padding: 1px 5px; font-size: 0.75em; height: 20px; background: #222; color: #ffeb73; border: 1px solid #444;">↻ Refresh</button>
-                            </div>
-
-                            <!-- Register Editor Bar -->
-                            <div style="display:flex; gap: 4px; padding: 6px; background: #111; border-bottom: 1px solid #222; align-items:center;">
-                                <select id="dbg-reg-select" style="width: 80px; height: 26px;"></select>
-                                <input type="text" id="dbg-reg-val-input" placeholder="New hex (0x123)" style="flex:1; height: 26px;">
-                                <button onclick="setRegisterValue()" style="height: 26px; padding: 0 8px; background: #ffeb73; color: #000; border:none; font-weight:bold;">Set</button>
-                            </div>
-
-                            <div id="dbg-reg-grid" class="dbg-reg-grid">
-                                <div style="color:#666; font-style:italic; padding:10px;">Debugger not running.</div>
-                            </div>
-                        </div>
-
-                        <!-- Memory & Stack Inspector Box -->
-                        <div class="dbg-card" style="flex: 1; min-height: 250px; margin-top: 10px;">
-                            <div class="dbg-card-header">
-                                <span>🔍 Memory & Stack Inspector</span>
-                                <button onclick="document.getElementById('dbg-mem-out').innerHTML='No memory read yet.';" style="padding: 1px 5px; font-size: 0.75em; height: 20px; background: #222; color: #ffeb73; border: 1px solid #444;">Clear</button>
-                            </div>
-                            <div style="display:flex; gap: 4px; padding: 6px; background: #111; border-bottom: 1px solid #222; align-items:center;">
-                                <input type="text" id="dbg-mem-addr" placeholder="Addr / Reg (*main, $sp)" style="width: 140px; height: 26px;" title="Can be $sp, $pc, main, *main+0x10, or 0x400000">
-                                <input type="text" id="dbg-mem-count" placeholder="Bytes" value="64" style="width: 60px; height: 26px;">
-                                <button onclick="readMemory()" style="height: 26px; padding: 0 8px; background: #55aaff; color: #000; border:none; font-weight:bold;">Read</button>
-                                <button onclick="readStack()" style="height: 26px; padding: 0 8px; background: #ff9900; color: #000; border:none; font-weight:bold;">Stack</button>
-                                <button onclick="shiftMemory(-1)" style="height: 26px; padding: 0 8px; background: #333; color: #fff; border:none;" title="Previous Block">↑</button>
-                                <button onclick="shiftMemory(1)" style="height: 26px; padding: 0 8px; background: #333; color: #fff; border:none;" title="Next Block">↓</button>
-                            </div>
-                            <div id="dbg-mem-out" class="dbg-terminal" style="min-height: 150px; overflow: auto; word-break: normal;">No memory read yet.</div>
+                        <div class="dbg-toggle-group">
+                            <label class="inline-check" style="color: #ffeb73;" title="Record all events, DEREF, stack diffs">
+                                <input type="checkbox" id="dbg-chk-record"> ⏺ Record
+                            </label>
+                            <span id="dbg-tui-status-badge" class="dbg-elf-badge">Offline</span>
                         </div>
                     </div>
 
-                    <!-- RIGHT COLUMN: Unified Logs (Execution, Program I/O, Syscalls, Network) -->
-                    <div class="dbg-col dbg-logs-col">
-                        
-                        <!-- Top Split: Execution Log & Program I/O (stdout/stderr) -->
-                        <div style="display:flex; gap:10px; flex: 1.2; min-height:0;">
-                            
-                            <!-- Debugger Activity Log -->
-                            <div class="dbg-card" style="flex: 1.2;">
-                                <div class="dbg-card-header" style="justify-content: space-between;">
-                                    <span>🖥 GDB / QEMU Execution Log</span>
-                                    <button onclick="document.getElementById('dbg-console').innerHTML=''" style="padding:1px 5px; font-size:0.75em; height:20px; background:transparent; border:none; color:#888;">Clear</button>
-                                </div>
-                                <div id="dbg-console" class="dbg-terminal">Waiting to start debugger...</div>
-                                <div style="display:flex; background:#080808; border-top:1px solid #222; padding: 4px;">
-                                    <input type="text" id="dbg-cmd-input" placeholder="Send manual GDB command (e.g. x/10i $pc, etc.)" style="flex:1; height:26px; border:none;" onkeydown="if(event.key==='Enter') submitGdbCmd()">
-                                    <button onclick="submitGdbCmd()" style="height:26px; padding:0 10px; background:#333; color:#fff; border:none;">Send</button>
-                                </div>
-                            </div>
+                    <div id="dbg-xterm-container" class="dbg-xterm-container"></div>
 
-                            <!-- Dedicated Program I/O Terminal (stdout / stderr) -->
-                            <div class="dbg-card" style="flex: 1;">
-                                <div class="dbg-card-header" style="justify-content: space-between;">
-                                    <span style="color:#00ffcc;">💻 Program I/O (stdout / stderr)</span>
-                                    <button onclick="document.getElementById('dbg-stdout-out').innerHTML=''" style="padding:1px 5px; font-size:0.75em; height:20px; background:transparent; border:none; color:#888;">Clear</button>
-                                </div>
-                                <div id="dbg-stdout-out" class="dbg-terminal" style="color:#fff; background:#030303;">No program output yet.</div>
-                            </div>
+                    <div class="dbg-tui-input-bar">
+                        <span style="color:#ff9900; font-weight:bold; font-family:monospace;">Send CMD / Stdin &gt;</span>
+                        <input type="text" id="dbg-tui-input" placeholder="Type command (e.g. 0x1313, call fn, ignore once, ls 10, maps, dump stack) or target stdin..." onkeydown="if(event.key==='Enter') tuiSubmitInput()">
+                        <button onclick="tuiSubmitInput()">Send</button>
+                    </div>
+                </div>
 
+                <!-- SUB-TAB 2: AUTONOMOUS EXECUTION MAPPER (--map) -->
+                <div id="dbg-sub-mapper" class="dbg-subpanel">
+                    <div class="dbg-card" style="margin-bottom:8px; padding:8px; background:#141414; flex-shrink:0;">
+                        <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+                            <div>
+                                <span style="font-size:0.85em; color:#aaa;">--func:</span>
+                                <input type="text" id="map-func-spec" placeholder="0x1199 or func_name" style="width:160px; height:28px;">
+                            </div>
+                            <span style="font-size:0.85em; color:#aaa;" title="Supports multiline or \n (e.g. line1\nline2)">Stdin (-i):</span>
+                            <input type="text" id="map-stdin-val" placeholder="Pre-queue stdin (supports \n)..." style="width:180px; height:28px;">
+                            <label class="inline-check"><input type="checkbox" id="map-start-main" checked> Start at main (-m)</label>
+                            <label class="inline-check"><input type="checkbox" id="map-dump-syscalls"> --dump-stack-syscalls</label>
+                            <button id="btn-run-mapper" onclick="runExecutionMapperUI()" style="height:28px; padding:0 16px; background:#55aaff; color:#000; border:none; font-weight:bold;">🗺 Run Execution Mapper (--map)</button>
                         </div>
-
-                        <!-- Bottom Split: System Calls & Network Activity Tracing -->
-                        <div class="dbg-card" style="flex: 1; margin-top: 10px;">
-                            <div class="dbg-card-header" style="justify-content: space-between;">
-                                <span>🌐 Live Syscalls & Network Interceptions</span>
-                                <div style="display:flex; gap:6px;">
-                                    <button onclick="document.getElementById('dbg-strace-out').innerHTML=''; document.getElementById('dbg-strace-net').innerHTML='';" style="padding:1px 5px; font-size:0.75em; height:20px; background:transparent; border:none; color:#888;">Clear</button>
-                                    <button onclick="runStandaloneTrace()" style="padding: 1px 8px; font-size: 0.75em; height: 20px; background: #ff4444; color: #fff; border: none; font-weight:bold;">⚡ Run Full Trace</button>
-                                </div>
-                            </div>
-                            <div style="display:flex; flex: 1; min-height:0;">
-                                <div style="flex:1; border-right: 1px solid #222; display:flex; flex-direction:column;">
-                                    <div style="font-size:0.75em; color:var(--primary); background:#0c0c0c; padding:3px 6px; border-bottom:1px solid #222;">System Calls (strace)</div>
-                                    <div id="dbg-strace-out" class="dbg-terminal" style="flex:1;">No syscalls recorded yet.</div>
-                                </div>
-                                <div style="flex:1; display:flex; flex-direction:column;">
-                                    <div style="font-size:0.75em; color:#00ffcc; background:#0c0c0c; padding:3px 6px; border-bottom:1px solid #222;">Sockets & Transmitted Traffic</div>
-                                    <div id="dbg-strace-net" class="dbg-terminal" style="flex:1; color:#00ffcc;">No socket traffic intercepted.</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Firmware Signature Scan (Binwalk Accordion) -->
-                        <div class="dbg-card" style="margin-top: 10px;">
-                            <div class="dbg-card-header" onclick="toggleBinwalkAccordion()" style="cursor:pointer;">
-                                <span>📦 Firmware Signatures & Extraction (binwalk) ▼</span>
-                            </div>
-                            <div id="dbg-binwalk-drawer" style="display:none; padding:10px; background:#0e0e0e;">
-                                <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px;">
-                                    <label class="inline-check"><input type="checkbox" id="dbg-bw-extract"> Extract Payloads (-e)</label>
-                                    <label class="inline-check"><input type="checkbox" id="dbg-bw-entropy"> Plot Entropy (-E)</label>
-                                    <button onclick="runBinwalk()" style="padding:4px 10px; background:#ff4444; color:#fff; border:none; font-weight:bold;">Scan File</button>
-                                </div>
-                                <div style="display:flex; gap:10px;">
-                                    <div id="dbg-bw-out" class="dbg-terminal" style="flex:2; height:180px;">Scan output will appear here...</div>
-                                    <div id="dbg-bw-tree" class="dbg-terminal" style="flex:1; height:180px; color:#ffeb73;">Extraction tree will appear here...</div>
-                                </div>
-                            </div>
-                        </div>
-
+                        <div id="map-status-line" style="margin-top:4px; font-size:0.85em; color:#ffeb73;"></div>
                     </div>
 
+                    <!-- Mapper Interactive Stdin Prompt Overlay -->
+                    <div id="map-stdin-modal" style="display:none; background:#1f1505; border:1px solid #ff9900; padding:8px 12px; margin-bottom:8px; border-radius:3px; align-items:center; gap:10px;">
+                        <span id="map-stdin-msg" style="color:#ffeb73; font-weight:bold; font-size:0.9em;">Target is waiting for stdin input:</span>
+                        <input type="text" id="map-stdin-reply" placeholder="Type input line..." style="flex:1; height:26px;" onkeydown="if(event.key==='Enter') submitMapperStdin(false)">
+                        <button onclick="submitMapperStdin(false)" style="height:26px; padding:0 12px; background:#ff9900; color:#000; border:none; font-weight:bold;">Send Stdin</button>
+                        <button onclick="submitMapperStdin(true)" style="height:26px; padding:0 10px; background:#333; color:#ff3333; border:1px solid #555;">Send EOF (Cancel)</button>
+                    </div>
+
+                    <div class="dbg-split-row" style="display:flex; flex:1; min-height:0;">
+                        <div class="dbg-card" id="map-pane-1" style="flex:1;"><div class="dbg-card-header"><span>📊 Summary</span></div><div id="map-summary-out" class="dbg-terminal">Run mapper to see stats...</div></div>
+                        <div class="dbg-v-resizer" data-prev="map-pane-1" data-next="map-pane-2"></div>
+                        <div class="dbg-card" id="map-pane-2" style="flex:1;"><div class="dbg-card-header"><span>🌐 Syscalls</span></div><div id="map-syscalls-out" class="dbg-terminal">Syscalls appear here...</div></div>
+                        <div class="dbg-v-resizer" data-prev="map-pane-2" data-next="map-pane-3"></div>
+                        <div class="dbg-card" id="map-pane-3" style="flex:1.2;"><div class="dbg-card-header"><span>📜 Full Trace</span></div><div id="map-trace-out" class="dbg-terminal">Trace preview...</div></div>
+                    </div>
+                </div>
+
+                <!-- SUB-TAB 3: LIFECYCLE HEAP DUMPER (heap_dump.py) -->
+                <div id="dbg-sub-heap" class="dbg-subpanel">
+                    <div class="dbg-card" style="margin-bottom:8px; padding:8px; background:#141414; flex-shrink:0;">
+                        <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+                            <span style="font-size:0.85em; color:#aaa;" title="Supports multiline or \n">Stdin (-i):</span>
+                            <input type="text" id="heap-stdin-val" placeholder="Pre-queue stdin (supports \n)..." style="width:200px; height:28px;">
+                            <span style="font-size:0.85em; color:#aaa;">Min Len:</span>
+                            <input type="text" id="heap-min-len" value="4" style="width:45px; height:28px; text-align:center;">
+                            <button id="btn-run-heap" onclick="runHeapDumpUI()" style="height:28px; padding:0 16px; background:#ff9900; color:#000; border:none; font-weight:bold;">🧲 Run Lifecycle Heap Dump</button>
+                        </div>
+                        <div id="heap-status-line" style="margin-top:4px; font-size:0.85em; color:#ffeb73;">Captures [heap] before stdin AND before strcmp/explicit_bzero/free/exit_group wipes.</div>
+                    </div>
+
+                    <!-- Heap Dumper Interactive Stdin Prompt Overlay -->
+                    <div id="heap-stdin-modal" style="display:none; background:#1f1505; border:1px solid #ff9900; padding:8px 12px; margin-bottom:8px; border-radius:3px; align-items:center; gap:10px;">
+                        <span id="heap-stdin-msg" style="color:#ffeb73; font-weight:bold; font-size:0.9em;">Target is waiting for stdin input:</span>
+                        <input type="text" id="heap-stdin-reply" placeholder="Type input line..." style="flex:1; height:26px;" onkeydown="if(event.key==='Enter') submitHeapStdin(false)">
+                        <button onclick="submitHeapStdin(false)" style="height:26px; padding:0 12px; background:#ff9900; color:#000; border:none; font-weight:bold;">Send Stdin</button>
+                        <button onclick="submitHeapStdin(true)" style="height:26px; padding:0 10px; background:#333; color:#ff3333; border:1px solid #555;">Send EOF (Cancel)</button>
+                    </div>
+
+                    <div class="dbg-split-row" style="display:flex; flex:1; min-height:0;">
+                        <div class="dbg-card" id="heap-pane-1" style="flex:1.5;"><div class="dbg-card-header"><span>🔑 Extracted Heap Strings</span></div><div id="heap-strings-out" class="dbg-terminal">Extracted strings...</div></div>
+                        <div class="dbg-v-resizer" data-prev="heap-pane-1" data-next="heap-pane-2"></div>
+                        <div class="dbg-card" id="heap-pane-2" style="flex:1;"><div class="dbg-card-header"><span>💻 Target Stdout</span></div><div id="heap-stdout-out" class="dbg-terminal" style="color:#fff;">Output...</div></div>
+                    </div>
+                </div>
+
+                <!-- SUB-TAB 4: DYNAMIC STACK & REG STRINGS + RECORDINGS -->
+                <div id="dbg-sub-strings" class="dbg-subpanel">
+                    <div class="dbg-card" style="margin-bottom:8px; padding:8px; background:#141414; flex-shrink:0;">
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                            <select id="ss-run-select" style="min-width:260px; height:28px;"></select>
+                            <button onclick="refreshDebugRunsList()" style="height:28px;">↻ Refresh</button>
+                            <span style="font-size:0.85em; color:#aaa;">Min Len:</span>
+                            <input type="text" id="ss-min-len" value="4" style="width:42px; height:28px; text-align:center;">
+                            <label class="inline-check"><input type="checkbox" id="ss-collapse" checked> Collapse Prefixes</label>
+                            <button onclick="runStackStringsUI()" style="height:28px; padding:0 14px; background:#00cc66; color:#000; border:none; font-weight:bold;">🧵 Extract Strings</button>
+                            <button onclick="viewSelectedRecordingLog()" style="height:28px; padding:0 12px; background:#333; color:#ffeb73; border:1px solid #555;">📄 View Trace Log</button>
+                        </div>
+                        <div id="ss-status-line" style="margin-top:4px; font-size:0.85em; color:#ffeb73;"></div>
+                    </div>
+
+                    <div class="dbg-split-row" style="display:flex; flex:1; min-height:0;">
+                        <div class="dbg-card" id="ss-pane-1" style="flex:1.2;"><div class="dbg-card-header"><span>🧵 Strings Found</span></div><div id="ss-strings-out" class="dbg-terminal">Strings...</div></div>
+                        <div class="dbg-v-resizer" data-prev="ss-pane-1" data-next="ss-pane-2"></div>
+                        <div class="dbg-card" id="ss-pane-2" style="flex:1;"><div class="dbg-card-header"><span>📄 Raw Trace Log</span></div><div id="ss-log-out" class="dbg-terminal">Log text...</div></div>
+                    </div>
+                </div>
+
+                <!-- SUB-TAB 5: SANDBOXED STRACE & BINWALK -->
+                <div id="dbg-sub-trace" class="dbg-subpanel">
+                    <!-- Live Sandboxed Strace Control Bar -->
+                    <div class="dbg-card" style="margin-bottom:8px; padding:8px; background:#141414; flex-shrink:0;">
+                        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                            <button id="btn-run-trace" onclick="startLiveTraceUI()" style="height:28px; padding:0 14px; background:#ff4444; color:#fff; border:none; font-weight:bold;">⚡ Start Sandboxed Trace</button>
+                            <button onclick="stopLiveTraceUI()" style="height:28px; padding:0 12px; background:#333; color:#ff3333; border:1px solid #555;" title="Kill trace process">⏹ Stop Trace</button>
+                            <span style="font-size:0.85em; color:#aaa;" title="Supports multiline or \n">Stdin (-i):</span>
+                            <input type="text" id="trace-stdin-val" placeholder="Pre-queue or type stdin..." style="width:180px; height:28px;" onkeydown="if(event.key==='Enter') sendTraceStdin(false)">
+                            <button onclick="sendTraceStdin(false)" style="height:28px; padding:0 10px; background:#ff9900; color:#000; border:none;">Send Stdin</button>
+                            <button onclick="sendTraceStdin(true)" style="height:28px; padding:0 10px; background:#222; color:#ccc; border:1px solid #444;" title="Close stdin pipe">Send EOF</button>
+                            <label class="inline-check" style="margin:0;"><input type="checkbox" id="dbg-chk-syscalls" checked> Syscalls</label>
+                            <label class="inline-check" style="margin:0;"><input type="checkbox" id="dbg-chk-network" checked> Network</label>
+                            <span id="dbg-trace-status-lbl" style="color:#888; font-size:0.85em; margin-left:auto;">Offline</span>
+                        </div>
+                    </div>
+
+                    <div class="dbg-card" id="trace-pane-top" style="flex: 1; min-height:120px;">
+                        <div class="dbg-card-header" style="justify-content: space-between;">
+                            <span>🌐 Program Output (stdout/stderr) & Syscalls</span>
+                        </div>
+                        <div style="display:flex; flex:1; min-height:0;">
+                            <div class="dbg-terminal" id="dbg-strace-out" style="flex:1.3; border-right:1px solid #222;" title="Live Program Output & Syscalls">Output / Syscalls...</div>
+                            <div class="dbg-v-resizer" data-prev="dbg-strace-out" data-next="dbg-strace-net"></div>
+                            <div class="dbg-terminal" id="dbg-strace-net" style="flex:1; color:#00ffcc;" title="Intercepted Socket & Network Traffic">Socket / network traffic...</div>
+                        </div>
+                    </div>
+
+                    <div class="dbg-h-resizer" data-prev="trace-pane-top" data-next="trace-pane-bot"></div>
+
+                    <div class="dbg-card" id="trace-pane-bot" style="flex: 0.8; min-height:100px;">
+                        <div class="dbg-card-header" style="justify-content: space-between; flex-wrap:wrap; gap:8px;">
+                            <span>📦 Firmware Scanner (binwalk)</span>
+                            <div style="display:flex; gap:10px; align-items:center;">
+                                <label class="inline-check" style="margin:0;"><input type="checkbox" id="dbg-bw-extract"> Extract Payloads (-e)</label>
+                                <label class="inline-check" style="margin:0;"><input type="checkbox" id="dbg-bw-entropy"> Plot Entropy (-E)</label>
+                                <button onclick="runBinwalk()" style="padding:2px 12px; height:26px; background:#ff4444; color:#fff; border:none; font-weight:bold;">Scan File</button>
+                            </div>
+                        </div>
+                        <div style="display:flex; flex:1; min-height:0;">
+                            <div id="dbg-bw-out" class="dbg-terminal" style="flex:1.6; border-right:1px solid #222;">Binwalk output...</div>
+                            <div class="dbg-v-resizer" data-prev="dbg-bw-out" data-next="dbg-bw-tree"></div>
+                            <div id="dbg-bw-tree" class="dbg-terminal" style="flex:1; color:#ffeb73;">Extraction tree...</div>
+                        </div>
+                        <div id="dbg-bw-entropy-img" style="display:none; padding:8px; text-align:center; background:#080808; border-top:1px solid #222; max-height:220px; overflow:auto;"></div>
+                    </div>
                 </div>
             </div>
             
@@ -379,31 +434,67 @@
                 <div id="asm-output" class="bp-output" style="margin-top: 20px;">Output will appear here...</div>
             </div>
 
-            <!-- C/C++ IDE PANEL -->
+            <!-- CODE IDE PANEL -->
             <div id="idePanel" class="bp-container" style="padding: 0;">
                 <div class="ide-split-container">
-                    <div class="ide-sidebar">
-                        <div class="ide-sidebar-header">
-                            <h3>📄 Project Files</h3>
-                            <button onclick="createNewIdeFile()" style="padding:2px 5px; font-size:0.8em; background:#00ffcc; color:#000; border:none;">+ New</button>
+                    <div class="ide-sidebar" id="ide-sidebar">
+                        <div class="ide-sidebar-top-section">
+                            <div class="ide-sidebar-header">
+                                <h3>📄 Code IDE</h3>
+                                <button id="ide-sidebar-close-btn" title="Close Sidebar" style="display:none; background:none; border:none; color:#aaa; font-size:1.3em; padding:0 4px; height:auto;">×</button>
+                            </div>
+                            <div class="ide-sidebar-actions">
+                                <button id="ide-new-file-btn" title="New File" onclick="createNewIdeFile()">New File</button>
+                                <button id="ide-new-folder-btn" title="New Folder" onclick="createNewIdeFolder()">New Folder</button>
+                            </div>
+                            <div id="ide-target-folder-bar" class="ide-target-folder-bar" title="Click to return target to Root">Target: Root (/)</div>
                         </div>
-                        <div id="ide-file-list" class="ide-file-list"></div>
-                        
-                        <div class="ide-sidebar-header" style="margin-top: auto; border-top: 1px solid #333;">
-                            <h3>📦 Compiled Binaries</h3>
+
+                        <ul id="ide-file-list" class="ide-file-tree"></ul>
+                        <div id="ide-compiled-resizer" class="ide-h-resizer" title="Drag to resize Compiled Binaries"></div>
+
+                        <div id="ide-compiled-section" class="ide-compiled-section">
+                            <div class="ide-sidebar-header" style="border-top: none;">
+                                <h3>📦 Compiled Binaries</h3>
+                            </div>
+                            <div id="ide-compiled-list" class="ide-file-list" style="background:#0a0a0a;"></div>
                         </div>
-                        <div id="ide-compiled-list" class="ide-file-list" style="max-height: 150px; background:#0a0a0a;"></div>
+
+                        <div class="ide-sidebar-footer">
+                            <button id="ide-export-btn" title="Export Entire Code IDE Workspace to JSON">Export JSON</button>
+                            <button id="ide-import-btn" title="Import Code IDE Workspace from JSON">Import JSON</button>
+                            <button id="ide-settings-btn" title="Editor Settings, Autocomplete & Themes">Settings</button>
+                        </div>
                     </div>
-                    
+
+                    <div id="ide-sidebar-resizer" class="ide-v-resizer" title="Drag to resize Project Files"></div>
+                    <div id="ide-sidebar-backdrop" class="ide-sidebar-backdrop"></div>
+
                     <div class="ide-main">
-                        <div class="bp-header" style="padding: 15px 15px 5px 15px; margin:0;">
-                            <h2 style="color: #00ffcc; margin: 0;">Code Editor & Compiler</h2>
-                            <span style="color: #888; font-size: 0.9em;">Multi-file IDE with custom command templates and toolchain execution.</span>
+                        <div class="ide-top-bar">
+                            <button id="ide-toggle-sidebar-btn" title="Toggle Code IDE Sidebar">☰</button>
+                            <div id="ide-tabs-container" class="ide-tabs-container"></div>
+                            <div id="ide-split-controls" class="ide-split-controls">
+                                <button id="ide-snap-grid-btn" class="ide-layout-action-btn" style="display:none;" title="Organize floating windows into a neat grid">Snap to Grid</button>
+                                <button id="ide-set-size-btn" class="ide-layout-action-btn" style="display:none;" title="Set size of scrolling panes">Set Size</button>
+                                <button id="ide-zoom-out-btn" class="dbg-zoom-btn" onclick="changeIdeFontSize(-1)" title="Decrease Editor Font Size">A-</button>
+                                <button id="ide-zoom-in-btn" class="dbg-zoom-btn" onclick="changeIdeFontSize(1)" title="Increase Editor Font Size">A+</button>
+                                <span style="font-size: 0.8em; color: #aaa; margin: 0 4px;">Layout:</span>
+                                <select id="ide-split-mode-select">
+                                    <option value="tabs">Tabs (Single)</option>
+                                    <option value="vertical">Vertical Split</option>
+                                    <option value="horizontal">Horizontal Split</option>
+                                    <option value="grid">Grid (Tiling)</option>
+                                    <option value="row">Row (Horiz Scroll)</option>
+                                    <option value="column">Column (Vert Scroll)</option>
+                                    <option value="floating">Floating (WM)</option>
+                                </select>
+                            </div>
                         </div>
-                        
-                        <div style="padding: 10px 15px; display: flex; gap: 15px; flex-wrap:wrap; background:#111; border-bottom: 1px solid #222; align-items:flex-end;">
+
+                        <div style="padding: 8px 15px; display: flex; gap: 15px; flex-wrap:wrap; background:#111; border-bottom: 1px solid #222; align-items:flex-end;">
                             <div>
-                                <label style="font-size:0.8em; color:var(--primary); display:block; margin-bottom:2px;">Language</label>
+                                <label style="font-size:0.78em; color:var(--primary); display:block; margin-bottom:2px;">Language</label>
                                 <select id="ide-lang" onchange="updateIdeDefaults()" style="width:140px;">
                                     <option value="c">C</option>
                                     <option value="cpp">C++</option>
@@ -411,11 +502,13 @@
                                     <option value="other">Other / Custom</option>
                                 </select>
                             </div>
-                            <div style="position:relative;">
-                                <label style="font-size:0.8em; color:var(--primary); display:block; margin-bottom:2px;">Compiler/Assembler</label>
-                                <select id="ide-compiler" onchange="checkCompilerSelection()" style="width:250px;">
-                                </select>
-                                <button id="btnDeleteCustomCompiler" onclick="deleteActiveCustomCompiler()" style="display:none; position:absolute; right:-35px; top:18px; padding:3px 6px; background:#ff3333; color:#fff; border:none;" title="Delete this custom compiler">🗑</button>
+                            <div style="display:flex; gap:6px; align-items:flex-end;">
+                                <div>
+                                    <label style="font-size:0.78em; color:var(--primary); display:block; margin-bottom:2px;">Compiler/Assembler</label>
+                                    <select id="ide-compiler" onchange="checkCompilerSelection()" style="width:250px;">
+                                    </select>
+                                </div>
+                                <button id="btnDeleteCustomCompiler" onclick="deleteActiveCustomCompiler()" style="display:none; padding:4px 8px; height:30px; background:#ff3333; color:#fff; border:none;" title="Delete this custom compiler">🗑</button>
                             </div>
                         </div>
 
@@ -425,7 +518,7 @@
                                 <label class="ide-flag-label" style="color:#ff3333; font-weight:bold;"><input type="checkbox" value="-pie" class="ide-flag-cb"> -pie</label>
                                 <label class="ide-flag-label" style="color:#ff3333; font-weight:bold;"><input type="checkbox" value="-fPIE" class="ide-flag-cb"> -fPIE</label>
                                 <label class="ide-flag-label" style="color:#ff3333; font-weight:bold;"><input type="checkbox" value="-fPIC" class="ide-flag-cb"> -fPIC</label>
-                                <label class="ide-flag-label" style="color:#ff3333; font-weight:bold;"><input type="checkbox" value="-m32" class="ide-flag-cb"> -m32</label>
+                                <label class="ide-flag-label" style="color:#ff3333; font-weight:bold;"><input type="checkbox" value="-no-pie" class="ide-flag-cb"> -no-pie</label>
                                 <label class="ide-flag-label" style="color:#00ffcc;"><input type="checkbox" value="-O0" class="ide-flag-cb"> -O0</label>
                                 <label class="ide-flag-label" style="color:#00ffcc;"><input type="checkbox" value="-O1" class="ide-flag-cb"> -O1</label>
                                 <label class="ide-flag-label" style="color:#00ffcc;"><input type="checkbox" value="-O2" class="ide-flag-cb"> -O2</label>
@@ -440,6 +533,7 @@
                             <div class="ide-more-flags" id="ide-more-flags">
                                 <div class="ide-flags-grid">
                                     <label class="ide-flag-label"><input type="checkbox" value="-Ofast" class="ide-flag-cb"> -Ofast</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-Oz" class="ide-flag-cb"> -Oz</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-Wextra" class="ide-flag-cb"> -Wextra</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-Werror" class="ide-flag-cb"> -Werror</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-Wpedantic" class="ide-flag-cb"> -Wpedantic</label>
@@ -451,13 +545,21 @@
                                     <label class="ide-flag-label"><input type="checkbox" value="-nostdlib" class="ide-flag-cb"> -nostdlib</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-nodefaultlibs" class="ide-flag-cb"> -nodefaultlibs</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-nolibc" class="ide-flag-cb"> -nolibc</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-ffreestanding" class="ide-flag-cb"> -ffreestanding</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-s" class="ide-flag-cb"> -s (Strip)</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-Wl,--gc-sections" class="ide-flag-cb"> --gc-sections</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-fno-asynchronous-unwind-tables" class="ide-flag-cb"> -fno-unwind</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-fno-ident" class="ide-flag-cb"> -fno-ident</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-fomit-frame-pointer" class="ide-flag-cb"> -fomit-fp</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-fno-pie" class="ide-flag-cb"> -fno-pie</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-m32" class="ide-flag-cb"> -m32</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-m64" class="ide-flag-cb"> -m64</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-march=native" class="ide-flag-cb"> -march=native</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-mtune=native" class="ide-flag-cb"> -mtune=native</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-masm=intel" class="ide-flag-cb"> -masm=intel</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-masm=att" class="ide-flag-cb"> -masm=att</label>
-                                    <label class="ide-flag-label"><input type="checkbox" value="-fno-stack-protector" class="ide-flag-cb"> -fno-stack-protector</label>
-                                    <label class="ide-flag-label"><input type="checkbox" value="-fstack-protector-all" class="ide-flag-cb"> -fstack-protector-all</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-fno-stack-protector" class="ide-flag-cb"> -fno-stack-prot</label>
+                                    <label class="ide-flag-label"><input type="checkbox" value="-fstack-protector-all" class="ide-flag-cb"> -fstack-prot-all</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-z execstack" class="ide-flag-cb"> -z execstack</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-z noexecstack" class="ide-flag-cb"> -z noexecstack</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-z relro" class="ide-flag-cb"> -z relro</label>
@@ -465,64 +567,100 @@
                                     <label class="ide-flag-label"><input type="checkbox" value="-Wl,-z,norelro" class="ide-flag-cb"> -Wl,-z,norelro</label>
                                     <label class="ide-flag-label"><input type="checkbox" value="-O0 -Xlinker --omagic" class="ide-flag-cb"> --omagic</label>
                                 </div>
-                                <input type="text" id="ide-options-text" placeholder="Additional arbitrary flags (e.g. -lpthread -lm)" style="width: 100%; margin-top: 15px;">
+                                <input type="text" id="ide-options-text" placeholder="Additional arbitrary flags (e.g. -lpthread -lm)" style="width: 100%; margin-top: 10px;">
                             </div>
                         </div>
 
                         <div id="ide-simple-options" style="display:none; padding:10px 15px; background:#151515; border-bottom:1px solid #333;">
-                            <input type="text" id="ide-custom-flags-text" placeholder="Compiler / Toolchain Arguments & Flags (e.g. -v --target=flat)" style="width:100%;">
+                            <input type="text" id="ide-custom-flags-text" placeholder="Compiler / Toolchain Arguments & Flags (e.g. -Z0 --target=aarch64)" style="width:100%;">
                         </div>
 
-                        <div id="ide-editor" style="flex: 1; border-bottom: 1px solid var(--border); font-size: 14px;"></div>
-                        
-                        <div style="padding: 10px; background:#111;">
-                            <div style="display: flex; gap: 10px; align-items:center;">
-                                <button class="bp-run-btn" style="background: #00ffcc; color: #000; width: auto; margin:0; padding:6px 15px;" onclick="compileCodeOnly()">⚡ COMPILE</button>
+                        <div id="ide-editor-wrapper" class="ide-editor-wrapper layout-tabs"></div>
+                        <div id="ide-output-resizer" class="ide-h-resizer" title="Drag to resize Compiler Output"></div>
+
+                        <div id="ide-output-section" class="ide-output-section">
+                            <div style="display: flex; gap: 10px; align-items:center; flex-shrink:0; width:100%;">
+                                <button id="ide-compile-btn" class="ide-compile-btn" onclick="compileCodeOnly()" title="Compile active file (Ctrl+Enter)">⚡ COMPILE (Ctrl+Enter)</button>
+                                <span id="ide-active-file-badge" style="color:#888; font-size:0.85em; font-family:monospace;"></span>
+                                <div style="margin-left: auto; display: flex; gap: 4px; align-items: center;">
+                                    <span style="font-size:0.78em; color:#888;">Output:</span>
+                                    <button class="dbg-zoom-btn" onclick="changeIdeOutputFontSize(-1)" title="Decrease Output Font Size">A-</button>
+                                    <button class="dbg-zoom-btn" onclick="changeIdeOutputFontSize(1)" title="Increase Output Font Size">A+</button>
+                                </div>
                             </div>
-                            <div id="ide-output" class="bp-output" style="margin-top: 10px; min-height: 80px;">Compiler output will appear here...</div>
+                            <div id="ide-output" class="bp-output" style="margin-top: 8px; flex:1; min-height: 40px;">Compiler output will appear here...</div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Custom Compiler Modal -->
-            <div id="customCompilerModal" class="modal" style="display: none; width:540px; height:auto; max-height:90vh; overflow-y:auto; z-index: 9999; top: 5%; left: 30%;">
-                <div class="modal-header">
-                    <span style="flex:1;">Add Custom Compiler / Toolchain</span>
-                    <span class="win-ctrl-btn win-close-btn" onclick="document.getElementById('customCompilerModal').style.display='none'; document.getElementById('ide-compiler').value='gcc';">✕</span>
+            <!-- Code IDE Settings & Anti-Brick Modals + Hidden Import Input -->
+            <div id="ide-modal-overlay" class="ide-modal-overlay"></div>
+            <div id="ide-safety-modal-overlay" class="ide-safety-modal-overlay">
+                <div class="ide-modal-box" style="text-align: center; max-width: 400px;">
+                    <h3>Keep this IDE Zoom Level?</h3>
+                    <p style="margin: 20px 0;">If this looks wrong, click Revert or just wait.</p>
+                    <p style="color: #ff4444; font-weight: bold;">Reverting in <span id="ide-safety-timer">15</span> seconds...</p>
+                    <div class="ide-modal-buttons" style="justify-content: center; display: flex; gap: 10px;">
+                        <button id="ide-safety-revert-btn" class="ide-modal-btn-cancel">Revert</button>
+                        <button id="ide-safety-keep-btn" class="ide-modal-btn-confirm">Keep</button>
+                    </div>
                 </div>
-                <div class="modal-body" style="padding: 15px; background: #111;">
+            </div>
+            <input type="file" id="ide-import-file-input" accept=".json" style="display: none;">
+
+            <!-- Custom Compiler Modal -->
+            <div id="customCompilerModal" class="modal" style="display: none; width:560px; max-width:95vw; height:auto; max-height:90vh; z-index: 9999; top: 5%; left: 30%;">
+                <div class="modal-header" id="customCompilerHeader">
+                    <span style="flex:1;">Add Custom Compiler / Toolchain</span>
+                    <span class="win-ctrl-btn win-close-btn" onclick="closeCustomCompilerModal()">✕</span>
+                </div>
+                <div class="ide-cc-body">
                     <div class="bp-group">
                         <label>Unique Identifier Name</label>
-                        <input type="text" id="cc-name" placeholder="e.g. custom-nasm or mips-gcc">
+                        <input type="text" id="cc-name" placeholder="e.g. cib or custom-nasm">
                     </div>
                     <div class="bp-group">
                         <label>Absolute Executable Path or Tool Name</label>
-                        <input type="text" id="cc-path" placeholder="e.g. /usr/bin/fasm or arm-none-eabi-gcc">
+                        <input type="text" id="cc-path" placeholder="e.g. cib or /usr/bin/fasm">
                     </div>
                     <div class="bp-group">
                         <label>Command Pattern / Execution Template</label>
-                        <input type="text" id="cc-cmd" placeholder="{compiler} {options} {input} -o {output}">
-                        <div style="font-size:0.75em; color:#888; margin-top:3px;">Placeholders: <code>{compiler}</code>, <code>{options}</code>, <code>{input}</code>, <code>{output}</code></div>
-                        <div style="display:flex; gap:5px; margin-top:5px;">
-                            <button type="button" style="font-size:0.75em; padding:2px 6px; height:auto;" onclick="document.getElementById('cc-cmd').value='{compiler} {options} {input} -o {output}'">Standard (-o)</button>
-                            <button type="button" style="font-size:0.75em; padding:2px 6px; height:auto;" onclick="document.getElementById('cc-cmd').value='{compiler} {options} {input}'">Input Only</button>
-                            <button type="button" style="font-size:0.75em; padding:2px 6px; height:auto;" onclick="document.getElementById('cc-cmd').value='{compiler} {options} {input} {output}'">In Out</button>
+                        <input type="text" id="cc-cmd" value="{compiler} {options} {input} -o {output}" placeholder="{compiler} {options} {input} -o {output}">
+                        <div style="font-size:0.75em; color:#888; margin-top:4px;">Placeholders: <code>{compiler}</code>, <code>{options}</code>, <code>{input}</code>, <code>{output}</code></div>
+                        <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
+                            <button type="button" style="font-size:0.75em; padding:3px 8px; height:auto;" onclick="document.getElementById('cc-cmd').value='{compiler} {options} {input} -o {output}'">Standard (-o)</button>
+                            <button type="button" style="font-size:0.75em; padding:3px 8px; height:auto;" onclick="document.getElementById('cc-cmd').value='{compiler} {options} {input}'">Input Only (e.g. cib)</button>
+                            <button type="button" style="font-size:0.75em; padding:3px 8px; height:auto;" onclick="document.getElementById('cc-cmd').value='{compiler} {options} {input} {output}'">In Out</button>
                         </div>
                     </div>
-                    <div class="bp-group">
+                    <div class="bp-group" style="margin-bottom:0;">
                         <label>Default Boilerplate Code (Optional)</label>
-                        <textarea id="cc-code" style="width: 100%; height: 180px; background: #050505; color: #0f0; border: 1px solid #333; font-family: monospace; padding: 5px;"></textarea>
+                        <textarea id="cc-code" style="width: 100%; height: 150px; background: #050505; color: #0f0; border: 1px solid #333; font-family: monospace; padding: 8px; box-sizing: border-box;"></textarea>
                     </div>
-                    <button class="bp-run-btn" onclick="saveCustomCompiler()" style="background: #00ffcc; color:#000; margin-top:15px;">Save Custom Compiler</button>
+                    <button class="bp-run-btn" onclick="saveCustomCompiler()" style="background: #102a25; color:#33e6c2; border: 1px solid #00aa88; margin-top:6px;">Save Custom Compiler</button>
                 </div>
             </div>
 
             <!-- ASCII TABLE PANEL -->
             <div id="asciiPanel" class="bp-container" style="padding: 10px;">
-                <div class="bp-header">
-                    <h2 style="color: #aaaaaa; margin: 0;">ASCII Control & Extended Reference</h2>
-                    <span style="color: #888; font-size: 0.9em;">Full Decimal, Hexadecimal, Octal mapping for all 256 standard and extended characters. Top-to-Bottom flow.</span>
+                <div class="bp-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <div>
+                        <h2 style="color: #aaaaaa; margin: 0;">ASCII Control & Extended Reference</h2>
+                        <span style="color: #888; font-size: 0.9em;">Full Decimal, Hexadecimal, Octal mapping for all 256 standard and extended characters. Top-to-Bottom flow.</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <label style="font-size:0.85em; color:#aaa;">Columns:</label>
+                        <select id="ascii-cols-select" onchange="generateAsciiTable()" style="height:28px;">
+                            <option value="auto" selected>Auto (Fit Screen)</option>
+                            <option value="2">2 Columns</option>
+                            <option value="3">3 Columns</option>
+                            <option value="4">4 Columns</option>
+                            <option value="5">5 Columns</option>
+                            <option value="6">6 Columns</option>
+                            <option value="8">8 Columns</option>
+                        </select>
+                    </div>
                 </div>
                 <div id="ascii-table-container" style="overflow-y: auto; flex: 1; padding-bottom: 30px;">
                 </div>
@@ -648,6 +786,7 @@
                 <label class="export-label"><input type="checkbox" id="exp-sections" checked> Sections</label>
                 <label class="export-label"><input type="checkbox" id="exp-found-strings" checked> Found Strings</label>
                 <label class="export-label"><input type="checkbox" id="exp-all-strings"> All Raw Strings</label>
+                <label class="export-label"><input type="checkbox" id="exp-combined-c" checked> Combined C/C++ Source</label>
                 
                 <div style="margin-top: 15px; padding: 10px; background: #111; border: 1px solid #333;">
                     <label style="font-weight:bold; color:var(--primary); margin-bottom:5px; display:block;">
@@ -705,6 +844,10 @@
     <script src="static/js/strings.js"></script>
     <script src="static/js/export.js"></script>
     <script src="static/js/debug.js"></script>
+    <script src="static/js/ide_db.js"></script>
+    <script src="static/js/autocomplete.js"></script>
+    <script src="static/js/ide_theme.js"></script>
+    <script src="static/js/ide.js"></script>
     <script src="static/js/patch.js"></script>
     <script src="static/js/converter.js"></script>
     <script src="static/js/binary_loader.js"></script>

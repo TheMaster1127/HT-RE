@@ -1,9 +1,12 @@
 history.json
 
 .htre_cache/
-.htre_uploads
+.htre_uploads/
+.htre_debug_runs/
+extractions/
 
 __pycache__/
+backend/__pycache__/
 *.py[cod]
 *$py.class
 *.so
@@ -14,4 +17,5 @@ core
 *.out
 *.o
 *.sh
+*.png
 tracking.json

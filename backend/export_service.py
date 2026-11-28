@@ -1,7 +1,7 @@
 import os
 import re
 from backend.utils import validate, run_cmd, get_objdump_cmd, get_file_hash, load_decomp_cache
-from backend.disasm_service import resolve_strings
+from backend.disasm_service import handle_nm, handle_disasm, handle_resolve_strings, handle_function_code
 
 def handle_export(path, opts, cfg):
     if not validate(path):
@@ -39,54 +39,27 @@ def handle_export(path, opts, cfg):
         out_sec, _, _ = run_cmd(f'readelf -S "{path}"')
         export_data['sections'] = out_sec.strip()
 
-    arch_val = opts.get('arch', 'x86-64')
-    cmd_base = get_objdump_cmd(arch_val)
-    
-    disasm_out = None
-    if cfg.get('found_strings') or cfg.get('functions_asm'):
-        disasm_out, _, _ = run_cmd(f'{cmd_base} -D -w "{path}"')
+    # Get function names for lookup
+    nm_data = handle_nm(path)
+    name_map = {}
+    for f in nm_data.get('functions', []):
+        clean_addr = f['addr'].lstrip('0x').lstrip('0') or '0'
+        name_map[clean_addr] = f['name']
         
-    if cfg.get('found_strings') and disasm_out:
-        s_out, _, _ = run_cmd(f'strings -a -t x "{path}"')
-        str_map = {int(p.strip().split(maxsplit=1)[0], 16): p.strip().split(maxsplit=1)[1] for p in s_out.splitlines() if len(p.strip().split(maxsplit=1)) == 2}
-        rip_rel = re.compile(r'^\s*([0-9a-fA-F]+):.*#\s*([0-9a-fA-F]+)')
-        found_strings = []
-        for line in disasm_out.splitlines():
-            m = rip_rel.search(line)
-            if m:
-                instr, target = m.group(1), int(m.group(2), 16)
-                resolved = str_map.get(target) or str_map.get(target - 0x400000)
-                if resolved:
-                    found_strings.append({'addr': hex(int(instr, 16)), 'string': resolved})
-        export_data['found_strings'] = found_strings
+    if cfg.get('found_strings'):
+        disasm_res = handle_disasm(path, opts)
+        disasm_out = disasm_res.get('output', '')
+        resolved_data = handle_resolve_strings(path, disasm_out)
+        export_data['found_strings'] = resolved_data.get('strings', [])
 
     requested_funcs_asm = cfg.get('functions_asm', [])
-    if requested_funcs_asm and disasm_out:
-        target_set = set(requested_funcs_asm)
+    if requested_funcs_asm:
         extracted = {}
-        current_func = None
-        func_code = []
-
-        func_pattern = re.compile(r'^([0-9a-fA-F]+)\s+<([^>]+)>:')
-        for line in disasm_out.splitlines():
-            m = func_pattern.match(line)
-            if m:
-                if current_func:
-                    extracted[current_func] = '\n'.join(func_code)
-                addr = m.group(1).lstrip('0') or '0'
-                if addr in target_set:
-                    current_func = f"0x{addr} ({m.group(2)})"
-                    func_code = [line]
-                else:
-                    current_func = None
-            elif current_func:
-                func_code.append(line)
-                
-        if current_func:
-            extracted[current_func] = '\n'.join(func_code)
-        for k, v in extracted.items():
-            extracted[k] = resolve_strings(v, path)
-            
+        for addr in requested_funcs_asm:
+            name = name_map.get(addr, "unknown_function")
+            key = f"0x{addr} ({name})"
+            res = handle_function_code(path, f"0x{addr}", opts)
+            extracted[key] = res.get('output', f"// Failed to disassemble {addr}")
         export_data['disassembly'] = extracted
 
     requested_funcs_c = cfg.get('functions_c', [])
@@ -97,21 +70,6 @@ def handle_export(path, opts, cfg):
         
         c_results = {}
         
-        # Build an address-to-name map so the JSON keys look beautiful: "0x4011e0 (main)"
-        nm_out, _, _ = run_cmd(f'nm -n -S --defined-only "{path}"')
-        name_map = {}
-        for line in nm_out.splitlines():
-            parts = line.split()
-            if len(parts) >= 3:
-                try:
-                    # Find the symbol type (usually 'T' or 't' for text/functions)
-                    idx = next((i for i, p in enumerate(parts) if len(p) == 1 and p.upper() == 'T'), -1)
-                    if idx > 0 and idx + 1 < len(parts):
-                        clean_addr = parts[0].lstrip('0') or '0'
-                        name_map[clean_addr] = parts[idx + 1]
-                except Exception:
-                    pass
-
         for addr in requested_funcs_c:
             name = name_map.get(addr, "unknown_function")
             key = f"0x{addr} ({name})"
@@ -123,6 +81,62 @@ def handle_export(path, opts, cfg):
         # Dynamically set the JSON key based on the detected language
         lang_key = "decompiled_cpp" if is_cpp else "decompiled_c"
         export_data[lang_key] = c_results
+
+    # Build the single concatenated Combined C/C++ source code if requested
+    if cfg.get('combined_c'):
+        file_hash = get_file_hash(path)
+        decomp_cache = load_decomp_cache(file_hash)
+        
+        combined_text = f"// =========================================\n// COMBINED DECOMPILATION: {os.path.basename(path)}\n// =========================================\n\n"
+        
+        funcs = []
+        has_main = False
+        code_map = {}
+        
+        for addr, code in decomp_cache.items():
+            if addr in ('BATCH_COMPLETE', 'COMBINED'):
+                continue
+            if code == "true" or 'WARNING: Control flow encountered bad instruction data' in code:
+                continue
+            
+            name = name_map.get(addr, "unknown_function")
+            if name == 'main': 
+                has_main = True
+            
+            # Deduplicate by Code Content! (Fixes PIE absolute vs relative offset duplication)
+            if code in code_map:
+                # If we already have this code block, only overwrite it if the new one has a real symbol name
+                if name != "unknown_function":
+                    code_map[code] = {'addr': addr, 'name': name, 'code': code}
+            else:
+                code_map[code] = {'addr': addr, 'name': name, 'code': code}
+                
+        # Filter unique names, but allow multiple 'unknown_function's
+        unique_names = set()
+        for f in code_map.values():
+            if f['name'] in unique_names and f['name'] != 'unknown_function':
+                continue
+            unique_names.add(f['name'])
+            funcs.append(f)
+            
+        def sort_key(f):
+            is_entry = f['name'] == 'main' or (not has_main and f['name'] == '_start')
+            try:
+                numeric_addr = int(f['addr'], 16)
+            except Exception:
+                numeric_addr = 0
+            return (1 if is_entry else 0, numeric_addr)
+            
+        funcs.sort(key=sort_key)
+        
+        if not funcs:
+            combined_text += "// No valid functions found. Please click '⚡ Decompile All' in the UI first."
+        else:
+            for f in funcs:
+                combined_text += f"/* --- {f['name']} (0x{f['addr']}) --- */\n"
+                combined_text += f"{f['code']}\n\n"
+                
+        export_data['combined_source'] = combined_text
 
     if cfg.get('hexdump'):
         hex_start = cfg.get('hex_from', '').strip()

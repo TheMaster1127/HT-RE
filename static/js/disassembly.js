@@ -8,7 +8,23 @@ async function loadDisasm(forceReload = false) {
     const optRaw = document.getElementById('opt-raw') ? document.getElementById('opt-raw').checked : false;
     const optRawBin = document.getElementById('opt-raw-bin') ? document.getElementById('opt-raw-bin').checked : false;
 
-    const options = { arch: optArch, sections: optSections, syntax: optSyntax, raw: optRaw, raw_bin: optRawBin };
+    const startAddr = document.getElementById('disasmStartAddr') ? document.getElementById('disasmStartAddr').value.trim() : '';
+    const stopAddr = document.getElementById('disasmStopAddr') ? document.getElementById('disasmStopAddr').value.trim() : '';
+    const isVa = document.getElementById('disasmIsVa') ? document.getElementById('disasmIsVa').checked : true;
+    const autoDetect = document.getElementById('disasmAutoDetect') ? document.getElementById('disasmAutoDetect').checked : true;
+
+    const options = { 
+        arch: optArch, 
+        sections: optSections, 
+        syntax: optSyntax, 
+        raw: optRaw, 
+        raw_bin: optRawBin,
+        start_addr: startAddr,
+        stop_addr: stopAddr,
+        is_va: isVa,
+        auto_detect: autoDetect
+    };
+    
     const settingsStr = JSON.stringify(options);
     const cacheKey = binaryPath + '|||disasm';
     const outputEl = document.getElementById('output');

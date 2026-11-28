@@ -38,6 +38,7 @@ function masterExportSelectAll() {
     document.getElementById('exp-sections').checked = true;
     document.getElementById('exp-found-strings').checked = true;
     document.getElementById('exp-all-strings').checked = true;
+    document.getElementById('exp-combined-c').checked = true;
     toggleExportFuncs(true);
 }
 
@@ -61,6 +62,7 @@ async function executeExport() {
             sections: document.getElementById('exp-sections').checked,
             found_strings: document.getElementById('exp-found-strings').checked,
             all_strings: document.getElementById('exp-all-strings').checked,
+            combined_c: document.getElementById('exp-combined-c').checked,
             hexdump: document.getElementById('exp-hexdump').checked,
             hex_from: document.getElementById('exp-hex-from').value,
             hex_to: document.getElementById('exp-hex-to').value,

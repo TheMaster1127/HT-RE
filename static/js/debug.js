@@ -1,36 +1,142 @@
-let debugPollInterval = null;
-let activeBreakpoints = [];
-let currentRegisterValues = {};
-let terminalFontSize = 14;
+// bin-debug-friendly Real Native TUI Bridge (xterm.js + PTY + Mapper + Heap Dump + Stack Strings + Sandboxed Strace)
 
-let lastMemReadBegin = null;
-let lastMemReadCount = 64;
+let tuiTerm = null;
+let tuiFitAddon = null;
+let tuiPollInterval = null;
+let tuiInputQueue = [];
+let tuiSendingInput = false;
+let dbgResizersBound = false;
 
-function showDebugUI() { 
-    updateTabs('debug');
+let terminalFontSize = parseInt(localStorage.getItem('htre_dbg_font_size') || '14', 10);
+if (isNaN(terminalFontSize)) terminalFontSize = 14;
+
+let mapPollInterval = null;
+let heapPollInterval = null;
+let tracePollInterval = null;
+
+function applyDebugFontSizes() {
+    document.documentElement.style.setProperty('--dbg-font', `${terminalFontSize}px`);
+    const btnFont = Math.max(11, Math.min(20, Math.round(terminalFontSize * 0.92)));
+    document.documentElement.style.setProperty('--dbg-btn-font', `${btnFont}px`);
+
+    if (tuiTerm) {
+        tuiTerm.options.fontSize = terminalFontSize;
+        fitAndResizeTui();
+    }
 }
 
-function getTimestamp() {
-    const showTs = document.getElementById('dbg-chk-timestamps')?.checked ?? true;
-    if (!showTs) return '';
-    const now = new Date();
-    const ts = now.toTimeString().split(' ')[0];
-    return `<span class="dbg-ts">[${ts}]</span>`;
+function initDbgResizers() {
+    if (dbgResizersBound) return;
+    dbgResizersBound = true;
+
+    document.querySelectorAll('.dbg-v-resizer').forEach(resizer => {
+        resizer.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            const prevEl = document.getElementById(resizer.dataset.prev);
+            const nextEl = document.getElementById(resizer.dataset.next);
+            if (!prevEl || !nextEl) return;
+
+            resizer.classList.add('active');
+            document.body.style.cursor = 'ew-resize';
+            const startX = e.clientX;
+            const startW1 = prevEl.offsetWidth;
+            const startW2 = nextEl.offsetWidth;
+
+            const doDrag = (m) => {
+                const delta = m.clientX - startX;
+                const w1 = startW1 + delta;
+                const w2 = startW2 - delta;
+                if (w1 > 100 && w2 > 100) {
+                    prevEl.style.flex = `0 0 ${w1}px`;
+                    nextEl.style.flex = `0 0 ${w2}px`;
+                }
+            };
+            const stopDrag = () => {
+                resizer.classList.remove('active');
+                document.body.style.cursor = 'default';
+                document.removeEventListener('mousemove', doDrag);
+                document.removeEventListener('mouseup', stopDrag);
+            };
+            document.addEventListener('mousemove', doDrag);
+            document.addEventListener('mouseup', stopDrag);
+        });
+    });
+
+    document.querySelectorAll('.dbg-h-resizer').forEach(resizer => {
+        resizer.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            const prevEl = document.getElementById(resizer.dataset.prev);
+            const nextEl = document.getElementById(resizer.dataset.next);
+            if (!prevEl || !nextEl) return;
+
+            resizer.classList.add('active');
+            document.body.style.cursor = 'ns-resize';
+            const startY = e.clientY;
+            const startH1 = prevEl.offsetHeight;
+            const startH2 = nextEl.offsetHeight;
+
+            const doDrag = (m) => {
+                const delta = m.clientY - startY;
+                const h1 = startH1 + delta;
+                const h2 = startH2 - delta;
+                if (h1 > 80 && h2 > 80) {
+                    prevEl.style.flex = `0 0 ${h1}px`;
+                    nextEl.style.flex = `0 0 ${h2}px`;
+                }
+            };
+            const stopDrag = () => {
+                resizer.classList.remove('active');
+                document.body.style.cursor = 'default';
+                document.removeEventListener('mousemove', doDrag);
+                document.removeEventListener('mouseup', stopDrag);
+            };
+            document.addEventListener('mousemove', doDrag);
+            document.addEventListener('mouseup', stopDrag);
+        });
+    });
+}
+
+function showDebugUI() {
+    updateTabs('debug');
+    applyDebugFontSizes();
+    initDbgResizers();
+    initTuiTerminal();
+    setTimeout(fitAndResizeTui, 50);
+    refreshDebugRunsList();
+}
+
+function switchDbgSubTab(tabName, el) {
+    document.querySelectorAll('.dbg-subtab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.dbg-subpanel').forEach(p => p.classList.remove('active'));
+    if (el) el.classList.add('active');
+    const panel = document.getElementById(`dbg-sub-${tabName}`);
+    if (panel) panel.classList.add('active');
+
+    if (tabName === 'live') {
+        setTimeout(() => {
+            fitAndResizeTui();
+            if (tuiTerm) tuiTerm.focus();
+        }, 40);
+    } else if (tabName === 'strings') {
+        refreshDebugRunsList();
+    }
 }
 
 function changeTerminalFontSize(delta) {
-    terminalFontSize = Math.max(10, Math.min(26, terminalFontSize + delta));
-    document.documentElement.style.setProperty('--dbg-font', `${terminalFontSize}px`);
+    terminalFontSize = Math.max(9, Math.min(28, terminalFontSize + delta));
+    localStorage.setItem('htre_dbg_font_size', terminalFontSize.toString());
+    applyDebugFontSizes();
 }
 
-function toggleQemuWarning(checkbox) {
+function toggleSandboxWarning(checkbox) {
     if (!checkbox.checked) {
         const confirmed = confirm(
             "⚠️ DANGER / CRITICAL WARNING:\n\n" +
-            "You are unchecking QEMU user-mode emulation.\n" +
-            "This will execute the target binary directly on your HOST CPU!\n" +
-            "If the binary contains foreign/malicious instructions or shellcode, it may crash or harm your system.\n\n" +
-            "Are you absolutely sure you want to run natively?"
+            "You are disabling the Bubblewrap sandbox (--no-sandbox)!\n" +
+            "The target binary will execute directly on your host CPU with full access to:\n" +
+            "  - Your /home files, SSH keys, and tokens\n" +
+            "  - Your local network and internet\n\n" +
+            "Only disable if you fully trust this binary."
         );
         if (!confirmed) {
             checkbox.checked = true;
@@ -38,597 +144,771 @@ function toggleQemuWarning(checkbox) {
     }
 }
 
-function toggleBinwalkAccordion() {
-    const drawer = document.getElementById('dbg-binwalk-drawer');
-    if (drawer) {
-        drawer.style.display = (drawer.style.display === 'none' || !drawer.style.display) ? 'block' : 'none';
-    }
-}
-
-// --- BREAKPOINTS MANAGER ---
-function formatBreakpointInput(val) {
-    val = val.trim();
-    if (/^[0-9a-fA-F]+$/.test(val) && !val.startsWith('0x')) {
-        return '0x' + val;
-    }
-    return val;
-}
-
-function addBreakpoint() {
-    const input = document.getElementById('dbg-bp-input');
-    let val = formatBreakpointInput(input.value);
-    if (!val) return;
-    
-    // Automatic PIE Detection Hint!
-    if (val.startsWith('0x')) {
-        let num = parseInt(val, 16);
-        if (num > 0 && num < 0x100000) {
-            console.warn("PIE Warning: " + val + " is a very low address. It might be a relative offset.");
-            alert(`Warning: ${val} is a very low address.\n\nIf this binary is PIE (Position Independent), breaking here will fail because the OS loads it at a random base address (e.g. 0x4000000000).\n\nTip: Break at a function offset instead, like:  *main+0x7c`);
-        }
-    }
-
-    if (!activeBreakpoints.includes(val)) {
-        activeBreakpoints.push(val);
-        renderBreakpoints();
-        if (typeof trackAction === 'function') trackAction("DEBUG_ADD_BREAKPOINT", { target: val });
-        if (debugPollInterval) {
-            sendGdbCmd(`-break-insert ${val}`);
-        }
-    }
-    input.value = '';
-    if (typeof saveCurrentProjectState === 'function') saveCurrentProjectState();
-}
-
-function removeBreakpoint(val) {
-    activeBreakpoints = activeBreakpoints.filter(bp => bp !== val);
-    renderBreakpoints();
-    if (typeof trackAction === 'function') trackAction("DEBUG_REMOVE_BREAKPOINT", { target: val });
-    if (debugPollInterval) {
-        sendGdbCmd(`-break-delete ${val}`);
-    }
-    if (typeof saveCurrentProjectState === 'function') saveCurrentProjectState();
-}
-
-function renderBreakpoints() {
-    const list = document.getElementById('dbg-bp-list');
-    if (!list) return;
-    list.innerHTML = '';
-    
-    if (activeBreakpoints.length === 0) {
-        list.innerHTML = '<div style="color:#666; font-style:italic; padding:6px;">No breakpoints set.</div>';
-        return;
-    }
-
-    activeBreakpoints.forEach(bp => {
-        const div = document.createElement('div');
-        div.className = 'dbg-bp-item';
-        div.innerHTML = `
-            <span style="color:#ffeb73; font-family:monospace; font-weight:bold;">● ${escapeHTML(bp)}</span>
-            <span style="color:#ff3333; cursor:pointer; font-weight:bold; padding:0 4px;" onclick="removeBreakpoint('${bp.replace(/'/g, "\\'")}')" title="Delete breakpoint">✕</span>
-        `;
-        list.appendChild(div);
-    });
-}
-
-// --- PROJECT SERIALIZER INTEGRATIONS ---
 function exportDebugState() {
     return {
-        breakpoints: [...activeBreakpoints],
-        useQemu: document.getElementById('dbg-use-qemu')?.checked ?? true,
-        traceSyscalls: document.getElementById('dbg-chk-syscalls')?.checked ?? true,
-        traceNetwork: document.getElementById('dbg-chk-network')?.checked ?? true,
-        showTimestamps: document.getElementById('dbg-chk-timestamps')?.checked ?? true,
+        useSandbox: document.getElementById('dbg-use-sandbox')?.checked ?? true,
+        record: document.getElementById('dbg-chk-record')?.checked ?? false,
+        targetArgs: document.getElementById('dbg-target-args')?.value || '',
         terminalFontSize: terminalFontSize
     };
 }
 
 function importDebugState(state) {
-    activeBreakpoints = (state && state.breakpoints) ? [...state.breakpoints] : [];
-    renderBreakpoints();
-    
-    if (document.getElementById('dbg-use-qemu')) {
-        document.getElementById('dbg-use-qemu').checked = state ? state.useQemu : true;
+    if (document.getElementById('dbg-use-sandbox')) {
+        document.getElementById('dbg-use-sandbox').checked = state ? state.useSandbox : true;
     }
-    if (document.getElementById('dbg-chk-syscalls')) {
-        document.getElementById('dbg-chk-syscalls').checked = state ? state.traceSyscalls : true;
+    if (document.getElementById('dbg-chk-record')) {
+        document.getElementById('dbg-chk-record').checked = state ? state.record : false;
     }
-    if (document.getElementById('dbg-chk-network')) {
-        document.getElementById('dbg-chk-network').checked = state ? state.traceNetwork : true;
-    }
-    if (document.getElementById('dbg-chk-timestamps')) {
-        document.getElementById('dbg-chk-timestamps').checked = state ? state.showTimestamps : true;
+    if (document.getElementById('dbg-target-args') && state && state.targetArgs !== undefined) {
+        document.getElementById('dbg-target-args').value = state.targetArgs;
     }
     if (state && state.terminalFontSize) {
         terminalFontSize = state.terminalFontSize;
-        changeTerminalFontSize(0);
+        applyDebugFontSizes();
     }
 }
 
-// --- GDB & QEMU INTERACTION ---
-async function startDebugger() {
+// --- XTERM.JS NATIVE TUI TERMINAL ---
+function initTuiTerminal() {
+    if (tuiTerm) return;
+    const container = document.getElementById('dbg-xterm-container');
+    if (!container) return;
+
+    if (typeof Terminal === 'undefined') {
+        container.innerHTML = `<pre id="dbg-tui-fallback" style="color:#0f0; font-family:monospace; margin:0; padding:8px; height:100%; overflow:auto; white-space:pre-wrap;">[xterm.js CDN unreachable - text fallback active]\nClick Launch Debugger above to start bin-debug-friendly.</pre>`;
+        return;
+    }
+
+    tuiTerm = new Terminal({
+        cursorBlink: true,
+        fontSize: terminalFontSize,
+        fontFamily: "'Fira Code', 'Courier New', monospace",
+        scrollback: 5000,
+        convertEol: false,
+        theme: {
+            background: '#000000',
+            foreground: '#e0e0e0',
+            cursor: '#00ff00',
+            selectionBackground: 'rgba(255, 102, 0, 0.35)',
+            green: '#00cc00',
+            brightGreen: '#00ff00',
+            yellow: '#ffeb73',
+            cyan: '#00cccc',
+            red: '#ff4444'
+        }
+    });
+
+    if (typeof FitAddon !== 'undefined') {
+        tuiFitAddon = new FitAddon.FitAddon();
+        tuiTerm.loadAddon(tuiFitAddon);
+    }
+
+    tuiTerm.open(container);
+    fitAndResizeTui();
+
+    tuiTerm.writeln('\x1b[33m[*] bin-debug-friendly Native TUI Ready.\x1b[0m');
+    tuiTerm.writeln('Click \x1b[92m▶ Launch Debugger\x1b[0m or \x1b[33m🎯 Launch (main)\x1b[0m above to attach inside Bubblewrap.');
+    tuiTerm.writeln('Inside the terminal you can type normally (`view`, `view max`, `s`, `n`, `c`, `0x1313`, `call fn`, `q`).\r\n');
+
+    tuiTerm.onData(data => {
+        if (!binaryPath || !tuiPollInterval) return;
+        tuiQueueInput(data);
+    });
+}
+
+function fitAndResizeTui() {
+    if (!tuiTerm || !tuiFitAddon) return;
+    const panel = document.getElementById('debugPanel');
+    const subLive = document.getElementById('dbg-sub-live');
+    if (!panel || panel.style.display === 'none' || !subLive || !subLive.classList.contains('active')) return;
+
+    try {
+        tuiFitAddon.fit();
+        if (tuiPollInterval && binaryPath) {
+            fetch(`${API}/debug/tui_resize`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    binary_path: binaryPath,
+                    cols: tuiTerm.cols,
+                    rows: tuiTerm.rows
+                })
+            }).catch(() => {});
+        }
+    } catch (e) {}
+}
+
+window.addEventListener('resize', () => {
+    if (typeof currentTab !== 'undefined' && currentTab === 'debug') {
+        fitAndResizeTui();
+    }
+});
+
+async function startNativeTui(startAtMain = false) {
     if (!binaryPath) return alert("Please load a binary first.");
-    const useQemu = document.getElementById('dbg-use-qemu').checked;
-    const arch = document.getElementById('opt-arch').value;
-    const traceSyscalls = document.getElementById('dbg-chk-syscalls').checked;
-    const traceNetwork = document.getElementById('dbg-chk-network').checked;
-    
-    const consoleDiv = document.getElementById('dbg-console');
-    const stdoutDiv = document.getElementById('dbg-stdout-out');
-    consoleDiv.innerHTML = `<div>${getTimestamp()}<span style="color:#ffeb73;">[*] Initializing GDB ${useQemu ? '+ QEMU PTY (' + arch + ')' : '(Native Host)'}...</span></div>`;
-    stdoutDiv.innerHTML = `<div>${getTimestamp()}<span style="color:#666;">Waiting for program output...</span></div>`;
+    initTuiTerminal();
+    fitAndResizeTui();
 
-    if (typeof trackAction === 'function') trackAction("DEBUG_START", { use_qemu: useQemu, arch: arch, breakpoints: activeBreakpoints });
-    
-    const res = await fetch(`${API}/debug/start`, {
+    const useSandbox = document.getElementById('dbg-use-sandbox')?.checked ?? true;
+    const recordEnabled = document.getElementById('dbg-chk-record')?.checked ?? false;
+    const targetArgs = document.getElementById('dbg-target-args')?.value || '';
+    const cols = tuiTerm ? tuiTerm.cols : 130;
+    const rows = tuiTerm ? tuiTerm.rows : 38;
+
+    const statusBadge = document.getElementById('dbg-tui-status-badge');
+    if (statusBadge) {
+        statusBadge.innerText = 'Starting...';
+        statusBadge.style.color = '#ffeb73';
+    }
+
+    if (tuiTerm) {
+        tuiTerm.reset();
+        tuiTerm.writeln(`\x1b[36m[*] Launching bin-debug-friendly (${useSandbox ? 'Bubblewrap' : 'Host'}, target=${startAtMain ? 'main' : '_start'})...\x1b[0m`);
+    }
+
+    try {
+        const res = await fetch(`${API}/debug/tui_start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                binary_path: binaryPath,
+                start_at_main: startAtMain,
+                sandbox: useSandbox,
+                record: recordEnabled,
+                target_args: targetArgs,
+                cols: cols,
+                rows: rows
+            })
+        });
+        const data = await res.json();
+        if (data.error) {
+            if (tuiTerm) tuiTerm.writeln(`\x1b[31m[!] Error: ${data.error}\x1b[0m`);
+            if (statusBadge) {
+                statusBadge.innerText = 'Error';
+                statusBadge.style.color = '#ff4444';
+            }
+            return;
+        }
+
+        if (statusBadge) {
+            statusBadge.innerText = useSandbox ? 'Running (Bubblewrap)' : 'Running (Host)';
+            statusBadge.style.color = '#00ff00';
+        }
+
+        if (tuiPollInterval) clearInterval(tuiPollInterval);
+        tuiPollInterval = setInterval(pollNativeTui, 50);
+
+        if (tuiTerm) tuiTerm.focus();
+    } catch (e) {
+        if (tuiTerm) tuiTerm.writeln(`\x1b[31m[!] Network error: ${e.message}\x1b[0m`);
+    }
+}
+
+async function stopNativeTui() {
+    if (!binaryPath) return;
+    if (tuiPollInterval) {
+        clearInterval(tuiPollInterval);
+        tuiPollInterval = null;
+    }
+
+    await fetch(`${API}/debug/tui_stop`, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ 
-            binary_path: binaryPath, 
-            arch: arch, 
-            use_qemu: useQemu,
-            breakpoints: activeBreakpoints,
-            trace_syscalls: traceSyscalls,
-            trace_network: traceNetwork
-        })
-    });
-    const data = await res.json();
-    
-    if (data.error) {
-        consoleDiv.innerHTML += `<div>${getTimestamp()}<span style="color:#ff3333;">[!] Error: ${data.error}</span></div>`;
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath })
+    }).catch(() => {});
+
+    const statusBadge = document.getElementById('dbg-tui-status-badge');
+    if (statusBadge) {
+        statusBadge.innerText = 'Offline';
+        statusBadge.style.color = '#888';
+    }
+    if (tuiTerm) {
+        tuiTerm.writeln('\r\n\x1b[31m[-] Debugger session terminated.\x1b[0m');
+    }
+    refreshDebugRunsList();
+}
+
+function tuiQueueInput(text) {
+    tuiInputQueue.push(text);
+    if (!tuiSendingInput) flushTuiInputQueue();
+}
+
+async function flushTuiInputQueue() {
+    if (tuiSendingInput || tuiInputQueue.length === 0) return;
+    tuiSendingInput = true;
+
+    while (tuiInputQueue.length > 0) {
+        const chunk = tuiInputQueue.shift();
+        try {
+            await fetch(`${API}/debug/tui_input`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ binary_path: binaryPath, text: chunk })
+            });
+        } catch (e) {}
+    }
+
+    tuiSendingInput = false;
+}
+
+function tuiSend(cmdText) {
+    if (!binaryPath || !tuiPollInterval) {
+        alert("Launch the debugger first!");
         return;
     }
-    
-    consoleDiv.innerHTML += `<div>${getTimestamp()}<span style="color:#00ffcc;">[+] Attached successfully! ${data.port ? '(QEMU Port: ' + data.port + ')' : ''}</span></div>`;
-    
-    if (debugPollInterval) clearInterval(debugPollInterval);
-    debugPollInterval = setInterval(pollGdb, 300);
-
-    setTimeout(fetchRegisters, 200);
+    tuiQueueInput(cmdText);
+    if (tuiTerm) tuiTerm.focus();
 }
 
-async function stopDebugger() {
+function tuiSubmitInput() {
+    const inp = document.getElementById('dbg-tui-input');
+    if (!inp) return;
+    const val = inp.value;
+    inp.value = '';
+    tuiSend(val + '\n');
+}
+
+async function pollNativeTui() {
     if (!binaryPath) return;
-    if (typeof trackAction === 'function') trackAction("DEBUG_STOP");
-    await fetch(`${API}/debug/stop`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ binary_path: binaryPath })
-    });
-    document.getElementById('dbg-console').innerHTML += `<div>${getTimestamp()}<span style="color:#ff3333;">[-] Debugger session terminated.</span></div>`;
-    if (debugPollInterval) clearInterval(debugPollInterval);
-    debugPollInterval = null;
-    currentRegisterValues = {};
-    renderRegisterGrid();
-}
+    try {
+        const res = await fetch(`${API}/debug/tui_poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ binary_path: binaryPath })
+        });
+        const data = await res.json();
 
-async function sendGdbCmd(cmd = null) {
-    if (!binaryPath) return;
-    const inputCmd = cmd || document.getElementById('dbg-cmd-input').value.trim();
-    if (!inputCmd) return;
-    
-    let actionType = "DEBUG_CMD";
-    if (inputCmd === "-exec-step-instruction") actionType = "DEBUG_STEP_IN";
-    else if (inputCmd === "-exec-next-instruction") actionType = "DEBUG_STEP_OVER";
-    else if (inputCmd === "-exec-continue") actionType = "DEBUG_CONTINUE";
-
-    if (typeof trackAction === 'function') trackAction(actionType, { cmd: inputCmd });
-    
-    const consoleDiv = document.getElementById('dbg-console');
-    consoleDiv.innerHTML += `<div>${getTimestamp()}<span style="color:#888;">&gt; ${escapeHTML(inputCmd)}</span></div>`;
-    consoleDiv.scrollTop = consoleDiv.scrollHeight;
-
-    await fetch(`${API}/debug/cmd`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ binary_path: binaryPath, cmd: inputCmd })
-    });
-    
-    if (!cmd) document.getElementById('dbg-cmd-input').value = '';
-    
-    setTimeout(() => {
-        pollGdb();
-        fetchRegisters();
-    }, 100);
-}
-
-function submitGdbCmd() {
-    sendGdbCmd();
-}
-
-async function fetchRegisters() {
-    if (!binaryPath) return;
-    const res = await fetch(`${API}/debug/registers`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ binary_path: binaryPath })
-    });
-    const data = await res.json();
-    if (data.registers && Object.keys(data.registers).length > 0) {
-        currentRegisterValues = Object.assign({}, currentRegisterValues, data.registers);
-        renderRegisterGrid();
-    }
-}
-
-async function setRegisterValue() {
-    const reg = document.getElementById('dbg-reg-select').value;
-    let val = document.getElementById('dbg-reg-val-input').value.trim();
-    if (!reg || !val) return alert("Select register and specify value.");
-
-    if (/^[0-9a-fA-F]+$/.test(val) && !val.startsWith('0x')) {
-        val = '0x' + val;
-    }
-
-    if (typeof trackAction === 'function') trackAction("DEBUG_SET_REGISTER", { reg: reg, val: val });
-    const res = await fetch(`${API}/debug/set_reg`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ binary_path: binaryPath, reg: reg, val: val })
-    });
-    const data = await res.json();
-    if (data.error) alert(data.error);
-    else {
-        document.getElementById('dbg-reg-val-input').value = '';
-        setTimeout(fetchRegisters, 100);
-    }
-}
-
-function cleanGdbString(str) {
-    if (!str) return '';
-    return str
-        .replace(/\\([0-7]{3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)))
-        .replace(/\\n/g, '\n')
-        .replace(/\\t/g, '\t')
-        .replace(/\\"/g, '"')
-        .replace(/\\\\/g, '\\');
-}
-
-function filterGdbMiOutput(raw) {
-    if (raw.startsWith('=') || raw.startsWith('^done') || raw.startsWith('^running')) {
-        if (raw.includes('reason="breakpoint-hit"')) {
-            const mAddr = raw.match(/bkptno="(\d+)".*?addr="([^"]+)".*?func="([^"]+)"/);
-            if (mAddr) return `🛑 Hit Breakpoint #${mAddr[1]} at ${mAddr[2]} <${mAddr[3]}>`;
-            const mFallback = raw.match(/addr="([^"]+)"/);
-            return `🛑 Hit Breakpoint at ${mFallback ? mFallback[1] : 'address'}`;
-        }
-        if (raw.includes('reason="end-stepping-range"')) {
-            const mInst = raw.match(/addr="([^"]+)".*?func="([^"]+)"/);
-            if (mInst) return `📍 Stepped to ${mInst[1]} <${mInst[2]}>`;
-            const mFallback = raw.match(/addr="([^"]+)"/);
-            return `📍 Stepped to ${mFallback ? mFallback[1] : 'instruction'}`;
-        }
-        if (raw.includes('reason="exited-normally"')) return "🏁 Program finished execution (exit code 0).";
-        if (raw.includes('reason="signal-received"')) {
-            const mSig = raw.match(/signal-name="([^"]+)".*?signal-meaning="([^"]+)"/);
-            return `⚠️ Signal Received: ${mSig ? mSig[1] + ' (' + mSig[2] + ')' : 'Signal'}`;
-        }
-        return null;
-    }
-    if (raw.startsWith('~')) {
-        let clean = cleanGdbString(raw.replace(/^~"/, '').replace(/"\n?$/, ''));
-        if (clean.includes("The program has no registers now")) return null;
-        return clean.trim();
-    }
-    if (raw.startsWith('&') || raw.startsWith('^error')) {
-        let clean = cleanGdbString(raw.replace(/^(\^error,&)/, '').replace(/^&"/, '').replace(/"\n?$/, ''));
-        if (clean.includes("The program has no registers now")) return null;
-        return `<span style="color:#ff6666;">${escapeHTML(clean)}</span>`;
-    }
-    return null;
-}
-
-function updateRegisterDropdown() {
-    const sel = document.getElementById('dbg-reg-select');
-    if (!sel) return;
-    const currentSelected = sel.value;
-    const regKeys = Object.keys(currentRegisterValues);
-    if (regKeys.length === 0) return;
-
-    sel.innerHTML = '';
-    regKeys.forEach(rn => {
-        const opt = document.createElement('option');
-        opt.value = rn;
-        opt.innerText = rn.toUpperCase();
-        if (rn === currentSelected) opt.selected = true;
-        sel.appendChild(opt);
-    });
-}
-
-function renderRegisterGrid() {
-    const grid = document.getElementById('dbg-reg-grid');
-    if (!grid) return;
-    
-    updateRegisterDropdown();
-
-    const regKeys = Object.keys(currentRegisterValues);
-    if (regKeys.length === 0) {
-        grid.innerHTML = '<div style="color:#666; font-style:italic; padding:10px;">Debugger not running or registers empty.</div>';
-        return;
-    }
-
-    grid.innerHTML = '';
-
-    const priorityRegs = [
-        'rax','rbx','rcx','rdx','rsi','rdi','rbp','rsp','rip',
-        'r8','r9','r10','r11','r12','r13','r14','r15',
-        'r0','r1','r2','r3','r4','r5','r6','r7','r8','r9','r10','r11','r12','sp','lr','pc','cpsr',
-        'x0','x1','x2','x3','x4','x5','x6','x7','x8','x29','x30'
-    ];
-    
-    let rendered = new Set();
-
-    priorityRegs.forEach(regName => {
-        if (currentRegisterValues[regName] !== undefined) {
-            const val = currentRegisterValues[regName];
-            const row = document.createElement('div');
-            row.className = 'dbg-reg-row';
-            row.title = `Click to edit ${regName.toUpperCase()}`;
-            row.onclick = () => {
-                document.getElementById('dbg-reg-select').value = regName;
-                document.getElementById('dbg-reg-val-input').value = val;
-                document.getElementById('dbg-reg-val-input').focus();
-            };
-            row.innerHTML = `
-                <span class="dbg-reg-name">${regName.toUpperCase()}</span>
-                <span class="dbg-reg-val">${escapeHTML(val)}</span>
-            `;
-            grid.appendChild(row);
-            rendered.add(regName);
-        }
-    });
-
-    regKeys.forEach(regName => {
-        if (!rendered.has(regName) && rendered.size < 36) {
-            const val = currentRegisterValues[regName];
-            const row = document.createElement('div');
-            row.className = 'dbg-reg-row';
-            row.onclick = () => {
-                document.getElementById('dbg-reg-select').value = regName;
-                document.getElementById('dbg-reg-val-input').value = val;
-                document.getElementById('dbg-reg-val-input').focus();
-            };
-            row.innerHTML = `
-                <span class="dbg-reg-name">${regName.toUpperCase()}</span>
-                <span class="dbg-reg-val">${escapeHTML(val)}</span>
-            `;
-            grid.appendChild(row);
-            rendered.add(regName);
-        }
-    });
-}
-
-// --- MEMORY AND STACK INSPECTOR LOGIC ---
-async function readMemory() {
-    if (!binaryPath) return;
-    const addr = document.getElementById('dbg-mem-addr').value.trim();
-    const count = parseInt(document.getElementById('dbg-mem-count').value.trim()) || 64;
-    lastMemReadCount = count;
-
-    if (!addr) return alert("Please enter an address or register (e.g., $sp, main, *main+0x10).");
-    
-    if (typeof trackAction === 'function') trackAction("DEBUG_READ_MEMORY", { address: addr, count: count });
-    
-    const res = await fetch(`${API}/debug/read_memory`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ binary_path: binaryPath, address: addr, count: count })
-    });
-    const data = await res.json();
-    if (data.error) alert(data.error);
-}
-
-async function readStack() {
-    document.getElementById('dbg-mem-addr').value = "$sp";
-    await readMemory();
-}
-
-async function shiftMemory(direction) {
-    if (!lastMemReadBegin) return alert("Please read memory or stack first before scrolling up/down.");
-    const count = parseInt(document.getElementById('dbg-mem-count').value.trim()) || 64;
-    lastMemReadCount = count;
-    
-    let newAddr;
-    if (direction > 0) {
-        newAddr = lastMemReadBegin + BigInt(count);
-    } else {
-        newAddr = lastMemReadBegin - BigInt(count);
-    }
-    
-    document.getElementById('dbg-mem-addr').value = '0x' + newAddr.toString(16);
-    await readMemory();
-}
-
-async function pollGdb() {
-    if (!binaryPath) return;
-    const res = await fetch(`${API}/debug/poll`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ binary_path: binaryPath })
-    });
-    const data = await res.json();
-    
-    const consoleDiv = document.getElementById('dbg-console');
-    if (data.lines && data.lines.length > 0) {
-        data.lines.forEach(line => {
-            // Check for native target stdout (when Native Host Execution is selected)
-            if (line.startsWith('@')) {
-                let clean = cleanGdbString(line.replace(/^@"/, '').replace(/"\n?$/, ''));
-                const stdoutDiv = document.getElementById('dbg-stdout-out');
-                if (stdoutDiv.innerText.includes("No program output yet.") || stdoutDiv.innerText.includes("Waiting for program output...")) {
-                    stdoutDiv.innerHTML = "";
+        if (data.output) {
+            if (tuiTerm) {
+                tuiTerm.write(data.output);
+            } else {
+                const fb = document.getElementById('dbg-tui-fallback');
+                if (fb) {
+                    const clean = data.output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+                    fb.textContent += clean;
+                    fb.scrollTop = fb.scrollHeight;
                 }
-                stdoutDiv.innerHTML += `<div>${getTimestamp()}${escapeHTML(clean)}</div>`;
-                stdoutDiv.scrollTop = stdoutDiv.scrollHeight;
+            }
+        }
+
+        if (!data.running && tuiPollInterval) {
+            clearInterval(tuiPollInterval);
+            tuiPollInterval = null;
+            const statusBadge = document.getElementById('dbg-tui-status-badge');
+            if (statusBadge) {
+                statusBadge.innerText = 'Exited';
+                statusBadge.style.color = '#ff4444';
+            }
+            if (tuiTerm) {
+                tuiTerm.writeln('\r\n\x1b[33m[*] Process exited.\x1b[0m');
+            }
+            refreshDebugRunsList();
+        }
+    } catch (e) {}
+}
+
+// --- SUB-TAB 2: EXECUTION MAPPER (--map) WITH LIVE STDIN INTERACTION ---
+async function runExecutionMapperUI() {
+    if (!binaryPath) return alert("Load a binary first.");
+
+    const funcSpec = document.getElementById('map-func-spec')?.value || '';
+    const startMain = document.getElementById('map-start-main')?.checked ?? false;
+    const dumpSyscalls = document.getElementById('map-dump-syscalls')?.checked ?? false;
+    const useSandbox = document.getElementById('dbg-use-sandbox')?.checked ?? true;
+    const targetArgs = document.getElementById('dbg-target-args')?.value || '';
+    const stdinInput = document.getElementById('map-stdin-val')?.value || '';
+
+    const statusEl = document.getElementById('map-status-line');
+    const btn = document.getElementById('btn-run-mapper');
+    if (statusEl) statusEl.innerText = "Starting autonomous execution mapper in background...";
+    if (btn) btn.disabled = true;
+
+    try {
+        const res = await fetch(`${API}/debug/map`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                binary_path: binaryPath,
+                func_spec: funcSpec,
+                start_at_main: startMain,
+                dump_stack_syscalls: dumpSyscalls,
+                sandbox: useSandbox,
+                target_args: targetArgs,
+                stdin_input: stdinInput
+            })
+        });
+        const data = await res.json();
+        if (data.error) {
+            if (statusEl) statusEl.innerText = `[!] Error: ${data.error}`;
+            if (btn) btn.disabled = false;
+            return;
+        }
+
+        if (mapPollInterval) clearInterval(mapPollInterval);
+        mapPollInterval = setInterval(pollMapperProgress, 400);
+    } catch (e) {
+        if (statusEl) statusEl.innerText = `[!] Network error: ${e.message}`;
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function pollMapperProgress() {
+    if (!binaryPath) return;
+    try {
+        const res = await fetch(`${API}/debug/map_poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ binary_path: binaryPath })
+        });
+        const data = await res.json();
+        const statusEl = document.getElementById('map-status-line');
+        const btn = document.getElementById('btn-run-mapper');
+        const modal = document.getElementById('map-stdin-modal');
+
+        if (modal) {
+            modal.style.display = data.waiting_for_stdin ? 'flex' : 'none';
+            if (data.waiting_for_stdin) {
+                const rep = document.getElementById('map-stdin-reply');
+                if (rep && document.activeElement !== rep) rep.focus();
+            }
+        }
+
+        if (data.done) {
+            clearInterval(mapPollInterval);
+            mapPollInterval = null;
+            if (modal) modal.style.display = 'none';
+            if (btn) btn.disabled = false;
+
+            if (data.error) {
+                if (statusEl) statusEl.innerText = `[!] Mapping failed: ${data.error}`;
                 return;
             }
 
-            const filtered = filterGdbMiOutput(line);
-            if (filtered) {
-                consoleDiv.innerHTML += `<div>${getTimestamp()}${filtered}</div>`;
+            if (data.result) {
+                if (statusEl) statusEl.innerText = `[+] Mapping completed! Saved to ${data.result.run_dir}`;
+                const sumBox = document.getElementById('map-summary-out');
+                const sysBox = document.getElementById('map-syscalls-out');
+                const trcBox = document.getElementById('map-trace-out');
+                if (sumBox) sumBox.innerText = data.result.summary || 'Summary empty';
+                if (sysBox) sysBox.innerText = data.result.syscalls || 'No syscalls captured';
+                if (trcBox) trcBox.innerText = data.result.full_trace || 'Trace empty';
             }
-        });
-        consoleDiv.scrollTop = consoleDiv.scrollHeight;
-    }
-
-    // Direct JSON Register State Sync from Backend
-    if (data.registers && Object.keys(data.registers).length > 0) {
-        currentRegisterValues = Object.assign({}, currentRegisterValues, data.registers);
-        renderRegisterGrid();
-    }
-
-    // Memory Reads Interception & Hex Dump Generator
-    if (data.memory_reads && data.memory_reads.length > 0) {
-        const memOut = document.getElementById('dbg-mem-out');
-        if (memOut.innerText.includes("No memory read yet.")) memOut.innerHTML = '';
-        
-        data.memory_reads.forEach(readReq => {
-            let html = '';
-            readReq.forEach(block => {
-                html += `<div style="color:var(--primary); font-weight:bold; margin-bottom:5px;">Memory at ${block.begin} to ${block.end}</div>`;
-                lastMemReadBegin = BigInt(block.begin); // Update for shift feature
-
-                let bytes = block.contents.match(/.{1,2}/g) || [];
-                
-                if (bytes.length === 0) {
-                    html += `<div style="color:#ff3333;">Could not read memory at this location.</div>`;
-                    return;
-                }
-
-                let startAddrStr = block.begin.replace(/^0x/, '');
-                let startAddr = BigInt('0x' + (startAddrStr || '0'));
-                
-                let rowHtml = { addr: '', hex: '' };
-                let ascii = '';
-                for (let i = 0; i < bytes.length; i++) {
-                    if (i > 0 && i % 16 === 0) {
-                        html += `<div style="display:flex; justify-content:space-between; width: 100%; white-space:pre;"><span style="color:#ff3333;">${rowHtml.addr}</span><span style="color:#0f0;">${rowHtml.hex.padEnd(48, ' ')}</span><span style="color:#55aaff;">${escapeHTML(ascii).padEnd(16, ' ')}</span></div>`;
-                        let currentAddr = (startAddr + BigInt(i)).toString(16);
-                        rowHtml = { addr: '0x' + currentAddr.padStart(12, '0') + ':', hex: '' };
-                        ascii = '';
-                    } else if (i === 0) {
-                        let currentAddr = startAddr.toString(16);
-                        rowHtml = { addr: '0x' + currentAddr.padStart(12, '0') + ':', hex: '' };
-                    }
-                    rowHtml.hex += bytes[i] + ' ';
-                    let code = parseInt(bytes[i], 16);
-                    ascii += (code >= 32 && code <= 126) ? String.fromCharCode(code) : '.';
-                }
-                if (rowHtml.hex) {
-                    html += `<div style="display:flex; justify-content:space-between; width: 100%; white-space:pre;"><span style="color:#ff3333;">${rowHtml.addr}</span><span style="color:#0f0;">${rowHtml.hex.padEnd(48, ' ')}</span><span style="color:#55aaff;">${escapeHTML(ascii).padEnd(16, ' ')}</span></div>`;
-                }
-            });
-            memOut.insertAdjacentHTML('afterbegin', html + '<hr style="border-color:#333; margin: 10px 0;">');
-        });
-    }
-
-    // Live Target Program Output (stdout/stderr) from PTY / QEMU
-    if (data.stdout_lines && data.stdout_lines.length > 0) {
-        const stdoutDiv = document.getElementById('dbg-stdout-out');
-        if (stdoutDiv.innerText.includes("No program output yet.") || stdoutDiv.innerText.includes("Waiting for program output...")) {
-            stdoutDiv.innerHTML = "";
+            refreshDebugRunsList();
         }
-        data.stdout_lines.forEach(sol => {
-            stdoutDiv.innerHTML += `<div>${getTimestamp()}${escapeHTML(sol.replace(/\n$/, ''))}</div>`;
+    } catch (e) {}
+}
+
+async function submitMapperStdin(cancel = false) {
+    const replyInput = document.getElementById('map-stdin-reply');
+    const text = cancel ? null : (replyInput ? replyInput.value : '');
+    if (replyInput) replyInput.value = '';
+
+    await fetch(`${API}/debug/map_input`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath, text: text, cancel: cancel })
+    }).catch(() => {});
+}
+
+// --- SUB-TAB 3: LIFECYCLE HEAP DUMPER WITH INTERACTIVE STDIN ---
+async function runHeapDumpUI() {
+    if (!binaryPath) return alert("Load a binary first.");
+
+    const inputVal = document.getElementById('heap-stdin-val')?.value || '';
+    const minLen = parseInt(document.getElementById('heap-min-len')?.value || '4', 10);
+    const useSandbox = document.getElementById('dbg-use-sandbox')?.checked ?? true;
+    const targetArgs = document.getElementById('dbg-target-args')?.value || '';
+
+    const statusEl = document.getElementById('heap-status-line');
+    const btn = document.getElementById('btn-run-heap');
+    if (statusEl) statusEl.innerText = "Running lifecycle heap dumper...";
+    if (btn) btn.disabled = true;
+
+    try {
+        const res = await fetch(`${API}/debug/heap_dump`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                binary_path: binaryPath,
+                stdin_input: inputVal,
+                min_len: minLen,
+                sandbox: useSandbox,
+                target_args: targetArgs
+            })
         });
-        stdoutDiv.scrollTop = stdoutDiv.scrollHeight;
-    }
+        const data = await res.json();
+        if (data.error) {
+            if (statusEl) statusEl.innerText = `[!] Error: ${data.error}`;
+            if (btn) btn.disabled = false;
+            return;
+        }
 
-    // Live QEMU strace streaming during active stepping/continuing
-    if (data.trace_lines && data.trace_lines.length > 0) {
-        const straceBox = document.getElementById('dbg-strace-out');
-        const netBox = document.getElementById('dbg-strace-net');
-        const netPattern = /\b(socket|connect|sendto|recvfrom|bind|listen|accept|send|recv)\b/i;
-
-        if (straceBox.innerText.includes("No syscalls recorded yet.")) straceBox.innerText = "";
-        if (netBox.innerText.includes("No socket traffic intercepted.")) netBox.innerText = "";
-
-        data.trace_lines.forEach(tl => {
-            const cleanLine = escapeHTML(tl.trim());
-            if (cleanLine) {
-                straceBox.innerHTML += `<div>${getTimestamp()}${cleanLine}</div>`;
-                if (netPattern.test(cleanLine)) {
-                    netBox.innerHTML += `<div>${getTimestamp()}${cleanLine}</div>`;
-                }
-            }
-        });
-        straceBox.scrollTop = straceBox.scrollHeight;
-        netBox.scrollTop = netBox.scrollHeight;
-    }
-    
-    if (!data.running && debugPollInterval) {
-        clearInterval(debugPollInterval);
-        debugPollInterval = null;
-        consoleDiv.innerHTML += `<div>${getTimestamp()}<span style="color:#ff3333;">[!] Debugger process stopped.</span></div>`;
-        consoleDiv.scrollTop = consoleDiv.scrollHeight;
+        if (heapPollInterval) clearInterval(heapPollInterval);
+        heapPollInterval = setInterval(pollHeapProgress, 400);
+    } catch (e) {
+        if (statusEl) statusEl.innerText = `[!] Network error: ${e.message}`;
+        if (btn) btn.disabled = false;
     }
 }
 
-// --- STANDALONE STRACE & NETWORK TRACER ---
-async function runStandaloneTrace() {
-    if (!binaryPath) return alert("Please load a binary first.");
-    
-    const useQemu = document.getElementById('dbg-use-qemu').checked;
-    const arch = document.getElementById('opt-arch').value;
-    const traceSyscalls = document.getElementById('dbg-chk-syscalls').checked;
-    const traceNetwork = document.getElementById('dbg-chk-network').checked;
+async function pollHeapProgress() {
+    if (!binaryPath) return;
+    try {
+        const res = await fetch(`${API}/debug/heap_poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ binary_path: binaryPath })
+        });
+        const data = await res.json();
+        const statusEl = document.getElementById('heap-status-line');
+        const btn = document.getElementById('btn-run-heap');
+        const modal = document.getElementById('heap-stdin-modal');
 
-    document.getElementById('dbg-strace-out').innerText = `Running trace with ${useQemu ? 'QEMU (' + arch + ')' : 'native strace'}...`;
-    document.getElementById('dbg-strace-net').innerText = "Waiting for socket / network activity...";
-    if (typeof trackAction === 'function') trackAction("DEBUG_TRACE_RUN", { use_qemu: useQemu, syscalls: traceSyscalls, network: traceNetwork });
+        if (modal) {
+            modal.style.display = data.waiting_for_stdin ? 'flex' : 'none';
+            const msgEl = document.getElementById('heap-stdin-msg');
+            if (msgEl) msgEl.innerText = `Target waiting for stdin input #${data.read_count || 1}:`;
+            if (data.waiting_for_stdin) {
+                const rep = document.getElementById('heap-stdin-reply');
+                if (rep && document.activeElement !== rep) rep.focus();
+            }
+        }
 
-    const res = await fetch(`${API}/debug/trace`, {
+        if (data.done) {
+            clearInterval(heapPollInterval);
+            heapPollInterval = null;
+            if (modal) modal.style.display = 'none';
+            if (btn) btn.disabled = false;
+
+            if (data.error) {
+                if (statusEl) statusEl.innerText = `[!] Heap dump: ${data.error}`;
+                return;
+            }
+
+            if (data.result) {
+                if (statusEl) statusEl.innerText = `[+] Captured ${data.result.snapshots} heap state(s) (${data.result.total_bytes} bytes). Output -> ${data.result.out_dir}`;
+                const strBox = document.getElementById('heap-strings-out');
+                const outBox = document.getElementById('heap-stdout-out');
+
+                if (strBox) {
+                    let html = `<div style="color:#ffeb73; margin-bottom:6px;">Unique heap & pointer strings (${data.result.total_strings} total):</div>`;
+                    (data.result.strings || []).forEach(item => {
+                        html += `<div><span style="color:#ff4444;">${item.addr}</span> <span style="color:#55aaff;">[${item.tag}]</span> <span style="color:#00ff00;">${escapeHTML(item.string)}</span></div>`;
+                    });
+                    strBox.innerHTML = html;
+                }
+                if (outBox) {
+                    outBox.innerText = data.result.stdout || '[no stdout]';
+                }
+            }
+            refreshDebugRunsList();
+        }
+    } catch (e) {}
+}
+
+async function submitHeapStdin(cancel = false) {
+    const replyInput = document.getElementById('heap-stdin-reply');
+    const text = cancel ? null : (replyInput ? replyInput.value : '');
+    if (replyInput) replyInput.value = '';
+
+    await fetch(`${API}/debug/heap_input`, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ 
-            binary_path: binaryPath,
-            arch: arch,
-            use_qemu: useQemu,
-            trace_syscalls: traceSyscalls,
-            trace_network: traceNetwork
-        })
-    });
-    const data = await res.json();
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath, text: text, cancel: cancel })
+    }).catch(() => {});
+}
 
-    if (data.error) {
-        document.getElementById('dbg-strace-out').innerText = data.error;
+// --- SUB-TAB 4: DYNAMIC STACK & REG STRINGS ---
+async function refreshDebugRunsList() {
+    const sel = document.getElementById('ss-run-select');
+    if (!sel) return;
+    try {
+        const res = await fetch(`${API}/debug/runs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ binary_path: binaryPath })
+        });
+        const data = await res.json();
+        sel.innerHTML = '';
+        if (!data.runs || data.runs.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.innerText = 'No recordings or mapped runs yet';
+            sel.appendChild(opt);
+            return;
+        }
+
+        data.runs.forEach(r => {
+            const opt = document.createElement('option');
+            opt.value = r.path;
+            opt.innerText = `[${r.kind.toUpperCase()}] ${r.name}`;
+            sel.appendChild(opt);
+        });
+    } catch (e) {}
+}
+
+async function runStackStringsUI() {
+    const runDir = document.getElementById('ss-run-select')?.value;
+    if (!runDir) return alert("Select a run/recording folder first.");
+
+    const minLen = parseInt(document.getElementById('ss-min-len')?.value || '4', 10);
+    const collapse = document.getElementById('ss-collapse')?.checked ?? true;
+    const statusEl = document.getElementById('ss-status-line');
+    const outBox = document.getElementById('ss-strings-out');
+
+    if (statusEl) statusEl.innerText = "Extracting chronological stack & register strings...";
+
+    try {
+        const res = await fetch(`${API}/debug/stack_strings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                run_dir: runDir,
+                min_len: minLen,
+                collapse: collapse,
+                annotated: true,
+                sort_alpha: false
+            })
+        });
+        const data = await res.json();
+        if (data.error) {
+            if (statusEl) statusEl.innerText = `[!] Error: ${data.error}`;
+            return;
+        }
+
+        if (statusEl) statusEl.innerText = `[+] Extracted ${data.items.length} strings (${data.total_bytes} bytes).`;
+        if (outBox) {
+            let html = `<div style="color:#ffeb73; margin-bottom:8px;">=== STRINGS FOUND ===</div>`;
+            (data.items || []).forEach(item => {
+                const locStr = item.loc ? ` @ ${item.loc}` : '';
+                html += `<div><span style="color:#888;">[${escapeHTML(item.event)}${escapeHTML(locStr)}]</span> <span style="color:#00ff00; font-weight:bold;">${escapeHTML(item.string)}</span></div>`;
+            });
+            outBox.innerHTML = html;
+        }
+    } catch (e) {
+        if (statusEl) statusEl.innerText = `[!] Network error: ${e.message}`;
+    }
+}
+
+async function viewSelectedRecordingLog() {
+    const runDir = document.getElementById('ss-run-select')?.value;
+    if (!runDir) return alert("Select a run folder first.");
+    const outBox = document.getElementById('ss-log-out');
+
+    let fn = 'full_recording.txt';
+    if (runDir.includes('-mapped_')) fn = 'full_trace.txt';
+    else if (runDir.includes('_heapdump_')) fn = 'heap.strings.txt';
+
+    try {
+        const res = await fetch(`${API}/debug/read_artifact`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ run_dir: runDir, filename: fn })
+        });
+        const data = await res.json();
+        if (data.error) {
+            if (outBox) outBox.innerText = `Error: ${data.error}`;
+        } else if (outBox) {
+            outBox.innerText = data.content || '[file empty]';
+        }
+    } catch (e) {
+        if (outBox) outBox.innerText = `Network error: ${e.message}`;
+    }
+}
+
+// --- SUB-TAB 5: LIVE STREAMING BUBBLEWRAP STRACE WITH STDIN & EOF ---
+async function startLiveTraceUI() {
+    if (!binaryPath) return alert("Please load a binary first.");
+
+    const useSandbox = document.getElementById('dbg-use-sandbox')?.checked ?? true;
+    const traceSyscalls = document.getElementById('dbg-chk-syscalls')?.checked ?? true;
+    const traceNetwork = document.getElementById('dbg-chk-network')?.checked ?? true;
+    const targetArgs = document.getElementById('dbg-target-args')?.value || '';
+    const stdinInput = document.getElementById('trace-stdin-val')?.value || '';
+
+    const statusLbl = document.getElementById('dbg-trace-status-lbl');
+    const btn = document.getElementById('btn-run-trace');
+    if (statusLbl) {
+        statusLbl.innerText = 'Starting...';
+        statusLbl.style.color = '#ffeb73';
+    }
+    if (btn) btn.disabled = true;
+
+    const straceBox = document.getElementById('dbg-strace-out');
+    const netBox = document.getElementById('dbg-strace-net');
+    if (straceBox) straceBox.innerText = `[*] Starting sandboxed trace (${useSandbox ? 'Bubblewrap' : 'HOST'})...\n`;
+    if (netBox) netBox.innerText = "[*] Intercepted socket traffic...\n";
+
+    try {
+        const res = await fetch(`${API}/debug/trace_start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                binary_path: binaryPath,
+                sandbox: useSandbox,
+                trace_syscalls: traceSyscalls,
+                trace_network: traceNetwork,
+                target_args: targetArgs,
+                stdin_input: stdinInput,
+                close_eof: false
+            })
+        });
+        const data = await res.json();
+        if (data.error) {
+            if (straceBox) straceBox.innerText += `[!] Error: ${data.error}\n`;
+            if (statusLbl) {
+                statusLbl.innerText = 'Error';
+                statusLbl.style.color = '#ff4444';
+            }
+            if (btn) btn.disabled = false;
+            return;
+        }
+
+        if (statusLbl) {
+            statusLbl.innerText = data.mode || 'Running';
+            statusLbl.style.color = '#00ff00';
+        }
+
+        if (tracePollInterval) clearInterval(tracePollInterval);
+        tracePollInterval = setInterval(pollLiveTrace, 80);
+    } catch (e) {
+        if (straceBox) straceBox.innerText += `[!] Network error: ${e.message}\n`;
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function pollLiveTrace() {
+    if (!binaryPath) return;
+    try {
+        const res = await fetch(`${API}/debug/trace_poll`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ binary_path: binaryPath })
+        });
+        const data = await res.json();
+        const straceBox = document.getElementById('dbg-strace-out');
+        const netBox = document.getElementById('dbg-strace-net');
+
+        if (data.stdout && straceBox) {
+            straceBox.innerText += data.stdout;
+            straceBox.scrollTop = straceBox.scrollHeight;
+        }
+        if (data.trace_lines && data.trace_lines.length > 0 && straceBox) {
+            straceBox.innerText += data.trace_lines.join('\n') + '\n';
+            straceBox.scrollTop = straceBox.scrollHeight;
+        }
+        if (data.net_lines && data.net_lines.length > 0 && netBox) {
+            netBox.innerText += data.net_lines.join('\n') + '\n';
+            netBox.scrollTop = netBox.scrollHeight;
+        }
+
+        if (!data.running && tracePollInterval) {
+            clearInterval(tracePollInterval);
+            tracePollInterval = null;
+            const statusLbl = document.getElementById('dbg-trace-status-lbl');
+            const btn = document.getElementById('btn-run-trace');
+            if (btn) btn.disabled = false;
+            if (statusLbl) {
+                statusLbl.innerText = 'Exited';
+                statusLbl.style.color = '#888';
+            }
+            if (straceBox) straceBox.innerText += '\n[+] Trace completed.\n';
+        }
+    } catch (e) {}
+}
+
+async function sendTraceStdin(sendEof = false) {
+    if (!binaryPath) return;
+    const inp = document.getElementById('trace-stdin-val');
+    const text = sendEof ? '' : (inp ? inp.value : '');
+    if (inp && !sendEof) inp.value = '';
+
+    if (sendEof) {
+        await fetch(`${API}/debug/trace_eof`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ binary_path: binaryPath })
+        }).catch(() => {});
+        const box = document.getElementById('dbg-strace-out');
+        if (box) box.innerText += '\n[sent EOF to target stdin]\n';
         return;
     }
 
-    document.getElementById('dbg-strace-out').innerText = data.output || "No syscall output generated.";
-    if (data.network && data.network.length > 0) {
-        document.getElementById('dbg-strace-net').innerText = data.network.join('\n');
-    } else {
-        document.getElementById('dbg-strace-net').innerText = "No network / socket syscalls intercepted.";
+    if (!text) return;
+    const res = await fetch(`${API}/debug/trace_input`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath, text: text })
+    });
+    const data = await res.json();
+    const box = document.getElementById('dbg-strace-out');
+    if (box && data.echo) {
+        box.innerText += data.echo;
+        box.scrollTop = box.scrollHeight;
     }
 }
 
-// --- BINWALK INTEGRATION ---
+async function stopLiveTraceUI() {
+    if (!binaryPath) return;
+    if (tracePollInterval) {
+        clearInterval(tracePollInterval);
+        tracePollInterval = null;
+    }
+    await fetch(`${API}/debug/trace_stop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath })
+    }).catch(() => {});
+
+    const statusLbl = document.getElementById('dbg-trace-status-lbl');
+    const btn = document.getElementById('btn-run-trace');
+    if (btn) btn.disabled = false;
+    if (statusLbl) {
+        statusLbl.innerText = 'Stopped';
+        statusLbl.style.color = '#ff4444';
+    }
+}
+
+// --- BINWALK (With In-Memory Base64 Entropy Plot Display) ---
 async function runBinwalk() {
     if (!binaryPath) return alert("Please load a binary first.");
-    
-    const extract = document.getElementById('dbg-bw-extract').checked;
-    const entropy = document.getElementById('dbg-bw-entropy').checked;
-    
+
+    const extract = document.getElementById('dbg-bw-extract')?.checked ?? false;
+    const entropy = document.getElementById('dbg-bw-entropy')?.checked ?? false;
+
     document.getElementById('dbg-bw-out').innerText = "Running binwalk signature scan...";
-    document.getElementById('dbg-bw-tree').innerText = "";
-    if (typeof trackAction === 'function') trackAction("DEBUG_BINWALK_RUN", { extract, entropy });
-    
+    const treeBox = document.getElementById('dbg-bw-tree');
+    const imgBox = document.getElementById('dbg-bw-entropy-img');
+    if (treeBox) treeBox.innerText = "";
+    if (imgBox) {
+        imgBox.innerHTML = "";
+        imgBox.style.display = "none";
+    }
+
     const res = await fetch(`${API}/debug/binwalk`, {
         method: 'POST',
-        headers: {'Content-Type': 'application/json'},
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ binary_path: binaryPath, extract: extract, entropy: entropy })
     });
     const data = await res.json();
-    
+
     if (data.error) {
         document.getElementById('dbg-bw-out').innerText = data.error;
         return;
     }
-    
+
     document.getElementById('dbg-bw-out').innerText = data.output || "No headers or signatures identified.";
-    if (extract && data.tree) {
-        document.getElementById('dbg-bw-tree').innerText = data.tree;
-    } else if (extract) {
-        document.getElementById('dbg-bw-tree').innerText = "No carved directories extracted.";
+    if (treeBox) {
+        if (extract && data.tree) treeBox.innerText = data.tree;
+        else if (extract) treeBox.innerText = "No carved directories extracted.";
+    }
+
+    if (imgBox && data.entropy_png) {
+        imgBox.innerHTML = `
+            <div style="color:#ffeb73; font-weight:bold; font-size:0.85em; margin-bottom:4px;">📊 Entropy Plot Preview (In-Memory, Zero Disk Clutter):</div>
+            <img src="data:image/png;base64,${data.entropy_png}" style="max-width:100%; height:auto; border:1px solid #333; border-radius:3px;">
+        `;
+        imgBox.style.display = "block";
     }
 }

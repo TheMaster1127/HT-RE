@@ -1,9 +1,93 @@
-// Auto-load last binary on page refresh
+// Persistent per-tab & sidebar font zoom states
+let tabFontSizes = JSON.parse(localStorage.getItem('htre_tab_font_sizes') || '{}');
+let functionsFontSize = parseInt(localStorage.getItem('htre_func_font_size') || '13', 10);
+if (isNaN(functionsFontSize)) functionsFontSize = 13;
+
+function applyFunctionsFontSize() {
+    document.documentElement.style.setProperty('--func-font-size', `${functionsFontSize}px`);
+}
+
+function changeFunctionsFontSize(delta) {
+    functionsFontSize = Math.max(9, Math.min(28, functionsFontSize + delta));
+    localStorage.setItem('htre_func_font_size', functionsFontSize.toString());
+    applyFunctionsFontSize();
+}
+
+function getDefaultTabFontSize(tab) {
+    if (tab === 'ascii') return 13;
+    return 14;
+}
+
+function applyTabFontSize(tab) {
+    const px = tabFontSizes[tab] || getDefaultTabFontSize(tab);
+    const scrollerTabs = ['header', 'sections', 'disasm', 'hexdump', 'relocs', 'strings'];
+
+    if (scrollerTabs.includes(tab)) {
+        const lh = Math.round(px * 1.48);
+        const outEl = document.getElementById('output');
+        if (outEl) {
+            outEl.style.setProperty('--output-font-size', `${px}px`);
+            outEl.style.setProperty('--output-line-height', `${lh}px`);
+        }
+        if (mainScroller && mainScroller.container) {
+            mainScroller.setLineHeight(lh);
+        }
+    } else if (tab === 'foundStrings') {
+        const outEl = document.getElementById('output');
+        if (outEl) outEl.style.setProperty('--found-strings-font', `${px}px`);
+    } else if (tab === 'patch') {
+        const el = document.getElementById('patchPanel');
+        if (el) el.style.setProperty('--tab-font-size', `${px}px`);
+    } else if (tab === 'asm') {
+        const el = document.getElementById('asmPanel');
+        if (el) el.style.setProperty('--tab-font-size', `${px}px`);
+    } else if (tab === 'conv') {
+        const el = document.getElementById('convPanel');
+        if (el) el.style.setProperty('--tab-font-size', `${px}px`);
+    } else if (tab === 'ascii') {
+        const el = document.getElementById('asciiPanel');
+        if (el) el.style.setProperty('--tab-font-size', `${px}px`);
+    }
+}
+
+function changeActiveTabFontSize(delta) {
+    if (currentTab === 'debug') {
+        if (typeof changeTerminalFontSize === 'function') changeTerminalFontSize(delta);
+        return;
+    }
+    if (currentTab === 'ide') {
+        if (typeof changeIdeFontSize === 'function') changeIdeFontSize(delta);
+        return;
+    }
+
+    const cur = tabFontSizes[currentTab] || getDefaultTabFontSize(currentTab);
+    const next = Math.max(9, Math.min(32, cur + delta));
+    tabFontSizes[currentTab] = next;
+    localStorage.setItem('htre_tab_font_sizes', JSON.stringify(tabFontSizes));
+    applyTabFontSize(currentTab);
+
+    if (currentTab === 'ascii' && typeof generateAsciiTable === 'function') {
+        generateAsciiTable();
+    }
+}
+
+// Auto-load last binary & apply saved font sizes on page refresh
 document.addEventListener('DOMContentLoaded', () => {
+    applyFunctionsFontSize();
+    applyTabFontSize(currentTab);
+
     const lastBinary = localStorage.getItem('htre_last_binary');
     if (lastBinary) {
         document.getElementById('binaryPath').value = lastBinary;
         setTimeout(() => { if (typeof loadBinary === 'function') loadBinary(); }, 500);
+    }
+});
+
+// Re-flow dynamic ASCII table on window resize
+window.addEventListener('resize', () => {
+    if (currentTab === 'ascii' && typeof generateAsciiTable === 'function') {
+        const sel = document.getElementById('ascii-cols-select');
+        if (!sel || sel.value === 'auto') generateAsciiTable();
     }
 });
 
@@ -57,6 +141,7 @@ async function runCmd(cmd, tabName, forceReload = false) {
 
     if (!forceReload && tabDataCache[cacheKey]) {
         mainScroller = new VirtualScroller('output', tabDataCache[cacheKey].output, mode, savedScroll, binaryPath);
+        applyTabFontSize(tabName);
         return;
     }
 
@@ -68,6 +153,7 @@ async function runCmd(cmd, tabName, forceReload = false) {
     tabDataCache[cacheKey] = { output: outputText, mode: mode };
 
     mainScroller = new VirtualScroller('output', outputText, mode, savedScroll, binaryPath);
+    applyTabFontSize(tabName);
 }
 
 function updateTabs(activeTab) {
@@ -101,14 +187,37 @@ function updateTabs(activeTab) {
     document.getElementById('findAllPanel').style.display = 'none';
 
     document.getElementById('bar-jump').style.display = (activeTab === 'disasm' || activeTab === 'hexdump') ? 'flex' : 'none';
+    const disasmRangeControls = document.getElementById('disasmRangeControls');
+    if (disasmRangeControls) {
+        disasmRangeControls.style.display = (activeTab === 'disasm') ? 'inline-flex' : 'none';
+    }
+    const jumpLabel = document.getElementById('jumpLabel');
+    if (jumpLabel) {
+        jumpLabel.innerText = (activeTab === 'hexdump') ? 'Jump Offset:' : 'Jump Address/Offset:';
+    }
+
     document.getElementById('bar-search').style.display = (activeTab === 'strings' || activeTab === 'foundStrings' || activeTab === 'hexdump' || activeTab === 'header' || activeTab === 'sections' || activeTab === 'relocs') ? 'flex' : 'none';
 
     if (activeTab === 'disasm' || activeTab === 'hexdump') {
         document.getElementById('jumpInput').placeholder = activeTab === 'hexdump' ? "e.g. 0x112b" : "e.g. 0x4011cd";
     }
 
-    if (activeTab === 'ide' && typeof initIdeEditor === 'function') {
-        initIdeEditor();
+    applyTabFontSize(activeTab);
+
+    if (activeTab === 'ascii' && typeof generateAsciiTable === 'function') {
+        requestAnimationFrame(() => generateAsciiTable());
+    }
+
+    if (activeTab === 'ide') {
+        if (typeof initIdeEditor === 'function') initIdeEditor();
+        requestAnimationFrame(() => {
+            if (window.ideActiveEditors) {
+                for (const k in window.ideActiveEditors) {
+                    window.ideActiveEditors[k].renderer.updateFull(true);
+                    window.ideActiveEditors[k].resize(true);
+                }
+            }
+        });
     }
 
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -177,7 +286,15 @@ const sidebar = document.getElementById('sidebar');
 let isResizing = false;
 if (resizer) {
     resizer.addEventListener('mousedown', () => { isResizing = true; resizer.classList.add('active'); });
-    document.addEventListener('mousemove', (e) => { if (isResizing && e.clientX > 200 && e.clientX < 800) sidebar.style.width = e.clientX + 'px'; });
+    document.addEventListener('mousemove', (e) => {
+        if (isResizing && e.clientX > 200 && e.clientX < 800) {
+            sidebar.style.width = e.clientX + 'px';
+            if (currentTab === 'ascii' && typeof generateAsciiTable === 'function') {
+                const sel = document.getElementById('ascii-cols-select');
+                if (!sel || sel.value === 'auto') generateAsciiTable();
+            }
+        }
+    });
     document.addEventListener('mouseup', () => { isResizing = false; resizer.classList.remove('active'); });
 }
 
@@ -249,7 +366,7 @@ function renderHistoryUI(historyArray) {
 document.addEventListener('click', (e) => {
     if (!e.target.closest('#historyDropdown')) {
         const historyMenu = document.getElementById('historyMenu');
-        if(historyMenu) historyMenu.style.display = 'none';
+        if (historyMenu) historyMenu.style.display = 'none';
     }
 });
 
@@ -282,7 +399,7 @@ document.addEventListener('contextmenu', e => {
         contextMenu.style.left = `${e.pageX}px`;
         contextMenu.style.display = 'block';
     } else {
-        if(contextMenu) contextMenu.style.display = 'none';
+        if (contextMenu) contextMenu.style.display = 'none';
     }
 });
 
@@ -302,7 +419,7 @@ function convert(to) {
                 let ascii = '';
                 for (var i = 0; i < hex.length; i += 2) { ascii += String.fromCharCode(parseInt(hex.substr(i, 2), 16)); }
                 currentElement.innerText = `'${ascii.replace(/[\x00-\x1F\x7F-\x9F]/g, ".")}'`;
-            } catch(e) { currentElement.innerText = `'(invalid)'`; }
+            } catch (e) { currentElement.innerText = `'(invalid)'`; }
         }
     }
     contextMenu.style.display = 'none';
@@ -339,7 +456,7 @@ document.addEventListener('contextmenu', function(e) {
                     asciiStr += String.fromCharCode(parseInt(hexNoPrefix.substr(i, 2), 16));
                 }
                 asciiStr = asciiStr.replace(/[\x00-\x1F\x7F-\x9F]/g, ".");
-            } catch(err) { asciiStr = 'N/A'; }
+            } catch (err) { asciiStr = 'N/A'; }
 
             const menu = document.getElementById('contextMenu');
             menu.innerHTML = `
@@ -364,31 +481,31 @@ function replaceAceToken(winId, newVal) {
         activeAceTokenRange = null;
     }
     const menu = document.getElementById('contextMenu');
-    if(menu) menu.style.display = 'none';
+    if (menu) menu.style.display = 'none';
 }
 
 const exportModal = document.getElementById('exportModal');
 const exportHeader = document.getElementById('exportHeader');
 let expIsDown = false, expOffset = [0, 0];
 
-if(exportHeader) {
-    exportHeader.addEventListener('mousedown', (e) => { 
+if (exportHeader) {
+    exportHeader.addEventListener('mousedown', (e) => {
         if (e.target.closest('button') || e.target.closest('input') || e.target.closest('.win-ctrl-btn')) return;
-        expIsDown = true; 
+        expIsDown = true;
         topZIndex += 2;
         exportModal.style.zIndex = topZIndex;
-        expOffset = [ exportModal.offsetLeft - e.clientX, exportModal.offsetTop - e.clientY ]; 
+        expOffset = [ exportModal.offsetLeft - e.clientX, exportModal.offsetTop - e.clientY ];
     });
 }
 
 document.addEventListener('mouseup', () => expIsDown = false);
-document.addEventListener('mousemove', (e) => { 
-    if (expIsDown && exportModal) { 
-        e.preventDefault(); 
+document.addEventListener('mousemove', (e) => {
+    if (expIsDown && exportModal) {
+        e.preventDefault();
         const newLeft = Math.max(-exportModal.offsetWidth + 100, Math.min(window.innerWidth - 50, e.clientX + expOffset[0]));
         const newTop = Math.max(0, Math.min(window.innerHeight - 50, e.clientY + expOffset[1]));
-        exportModal.style.left = newLeft + 'px'; 
-        exportModal.style.top  = newTop + 'px'; 
+        exportModal.style.left = newLeft + 'px';
+        exportModal.style.top  = newTop + 'px';
     }
 });
 

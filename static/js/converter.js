@@ -1,7 +1,7 @@
 function showConvUI() { updateTabs('conv'); }
 function showAsciiUI() { updateTabs('ascii'); }
 
-let currentVal = 0n; 
+let currentVal = 0n;
 
 function clearAllData() {
     document.querySelectorAll('#convPanel input[type="text"]:not(.calc-screen), #convPanel textarea').forEach(el => {
@@ -10,7 +10,6 @@ function clearAllData() {
     currentVal = 0n;
 }
 
-// Reset Converter and Calculators to a clean default state for a brand new project
 function resetConverterToDefault() {
     clearAllData();
     const container = document.getElementById('calculators-container');
@@ -21,7 +20,6 @@ function resetConverterToDefault() {
     }
 }
 
-// Export state of Converter & Calculators for Project switching
 function exportConverterState() {
     const inputs = {};
     document.querySelectorAll('#convPanel input[type="text"]:not(.calc-screen), #convPanel textarea').forEach(el => {
@@ -62,7 +60,6 @@ function exportConverterState() {
     };
 }
 
-// Restore state of Converter & Calculators on Project switching
 function importConverterState(state) {
     if (!state || !state.calcs || state.calcs.length === 0) {
         resetConverterToDefault();
@@ -73,7 +70,7 @@ function importConverterState(state) {
 
     try {
         currentVal = state.currentVal ? BigInt(state.currentVal) : 0n;
-    } catch(e) {
+    } catch (e) {
         currentVal = 0n;
     }
 
@@ -110,17 +107,16 @@ function importConverterState(state) {
     }
 }
 
-// Blocks user from physically typing invalid characters for specific fields
 function blockInvalidInput(el, type) {
     let val = el.value;
     let original = val;
-    switch(type) {
-        case 'hex':   val = val.replace(/[^0-9a-fA-FxX\s]/g, ''); break;
-        case 'hex-s': val = val.replace(/[^0-9a-fA-FxX\-\s]/g, ''); break; 
-        case 'decu':  val = val.replace(/[^0-9]/g, ''); break;
-        case 'decs':  val = val.replace(/[^0-9\-]/g, ''); break;
-        case 'bin':   val = val.replace(/[^01bB\s]/g, ''); break;
-        case 'oct':   val = val.replace(/[^0-7oO\s]/g, ''); break;
+    switch (type) {
+        case 'hex': val = val.replace(/[^0-9a-fA-FxX\s]/g, ''); break;
+        case 'hex-s': val = val.replace(/[^0-9a-fA-FxX\-\s]/g, ''); break;
+        case 'decu': val = val.replace(/[^0-9]/g, ''); break;
+        case 'decs': val = val.replace(/[^0-9\-]/g, ''); break;
+        case 'bin': val = val.replace(/[^01bB\s]/g, ''); break;
+        case 'oct': val = val.replace(/[^0-7oO\s]/g, ''); break;
         case 'float': val = val.replace(/[^0-9\.\-\+eE]/g, ''); break;
     }
     if (val !== original) {
@@ -144,11 +140,11 @@ function numberToFloat16(n) {
     let s = (u32 >> 16) & 0x8000;
     let e = (u32 >> 23) & 0xFF;
     let f = u32 & 0x007FFFFF;
-    if (e === 0xFF) return s | 0x7C00 | (f ? 1 : 0); 
-    if (e === 0) return s; 
+    if (e === 0xFF) return s | 0x7C00 | (f ? 1 : 0);
+    if (e === 0) return s;
     let e16 = e - 127 + 15;
-    if (e16 >= 0x1F) return s | 0x7C00; 
-    if (e16 <= 0) { 
+    if (e16 >= 0x1F) return s | 0x7C00;
+    if (e16 <= 0) {
         let shift = 14 - (e - 127);
         return s | (shift < 11 ? ((f | 0x00800000) >> (shift + 13)) : 0);
     }
@@ -160,33 +156,27 @@ function updateConversions(source) {
     try {
         if (txt === '' || txt === '-') return;
         if (source === 'hex') {
-            txt = txt.replace(/^0x/, ''); 
-            if (txt.length % 2 !== 0) txt = '0' + txt; 
+            txt = txt.replace(/^0x/, '');
+            if (txt.length % 2 !== 0) txt = '0' + txt;
             currentVal = BigInt('0x' + (txt || '0'));
-        } 
-        else if (source === 'bin') {
+        } else if (source === 'bin') {
             txt = txt.replace(/^0b/, '');
             currentVal = BigInt('0b' + (txt || '0'));
-        }
-        else if (source === 'oct') {
+        } else if (source === 'oct') {
             txt = txt.replace(/^0o/, '');
             currentVal = BigInt('0o' + (txt || '0'));
-        }
-        else if (source === 'f16') {
+        } else if (source === 'f16') {
             let f16Raw = numberToFloat16(parseFloat(txt));
             currentVal = BigInt(f16Raw);
-        }
-        else if (source === 'f32') {
+        } else if (source === 'f32') {
             let buf = new ArrayBuffer(4);
-            new DataView(buf).setFloat32(0, parseFloat(txt), false); 
+            new DataView(buf).setFloat32(0, parseFloat(txt), false);
             currentVal = BigInt(new DataView(buf).getUint32(0, false));
-        }
-        else if (source === 'f64') {
+        } else if (source === 'f64') {
             let buf = new ArrayBuffer(8);
-            new DataView(buf).setFloat64(0, parseFloat(txt), false); 
+            new DataView(buf).setFloat64(0, parseFloat(txt), false);
             currentVal = new DataView(buf).getBigUint64(0, false);
-        }
-        else {
+        } else {
             currentVal = BigInt(txt);
             if (source === 'i8' || source === 'u8') currentVal = BigInt.asUintN(8, currentVal);
             else if (source === 'i16' || source === 'u16') currentVal = BigInt.asUintN(16, currentVal);
@@ -201,23 +191,23 @@ function updateConversions(source) {
 function broadcastConversions(skipSource) {
     let hexStr = currentVal.toString(16).padStart(16, '0');
     let binStr = currentVal.toString(2).padStart(64, '0');
-    
+
     let hexBytes = hexStr.match(/.{2}/g);
     let binBytes = binStr.match(/.{8}/g);
-    
+
     while (hexBytes[0] === '00' && hexBytes.length > 1) { hexBytes.shift(); binBytes.shift(); }
-    
+
     if (skipSource !== 'hex') document.getElementById('cv-hex').value = '0x' + hexBytes.join('');
     if (skipSource !== 'bin') document.getElementById('cv-bin').value = '0b' + binBytes.join('');
     if (skipSource !== 'oct') document.getElementById('cv-oct').value = '0o' + currentVal.toString(8);
-    
+
     if (skipSource !== 'u8') document.getElementById('cv-u8').value = BigInt.asUintN(8, currentVal).toString();
     if (skipSource !== 'i8') document.getElementById('cv-i8').value = BigInt.asIntN(8, currentVal).toString();
     if (skipSource !== 'u16') document.getElementById('cv-u16').value = BigInt.asUintN(16, currentVal).toString();
     if (skipSource !== 'i16') document.getElementById('cv-i16').value = BigInt.asIntN(16, currentVal).toString();
     if (skipSource !== 'u32') document.getElementById('cv-u32').value = BigInt.asUintN(32, currentVal).toString();
     if (skipSource !== 'i32') document.getElementById('cv-i32').value = BigInt.asIntN(32, currentVal).toString();
-    if (skipSource !== 'u64') document.getElementById('cv-u64').value = currentVal.toString(); 
+    if (skipSource !== 'u64') document.getElementById('cv-u64').value = currentVal.toString();
     if (skipSource !== 'i64') document.getElementById('cv-i64').value = BigInt.asIntN(64, currentVal).toString();
 
     if (skipSource !== 'f16') {
@@ -240,10 +230,10 @@ function broadcastConversions(skipSource) {
 function updateEndian(source) {
     let inEl = document.getElementById(source === 'little' ? 'cv-end-little' : 'cv-end-big');
     let outEl = document.getElementById(source === 'little' ? 'cv-end-big' : 'cv-end-little');
-    
+
     let hex = inEl.value.replace(/0x/gi, '').replace(/\s+/g, '').replace(/[^0-9a-fA-F]/g, '');
-    if (hex.length % 2 !== 0) hex = '0' + hex; 
-    
+    if (hex.length % 2 !== 0) hex = '0' + hex;
+
     let bytes = hex.match(/.{2}/g) || [];
     bytes.reverse();
     outEl.value = bytes.length > 0 ? '0x' + bytes.join('') : '';
@@ -252,11 +242,11 @@ function updateEndian(source) {
 // --- String ↔ Hex Converter (UTF-8, UTF-16LE, ANSI) ---
 function updateStrConv(source) {
     let enc = document.getElementById('cv-str-encoding').value;
-    
+
     if (source === 'text') {
         let txt = document.getElementById('cv-str-text').value;
         let hex = '';
-        
+
         if (enc === 'utf8') {
             let bytes = new TextEncoder().encode(txt);
             hex = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' ');
@@ -271,21 +261,20 @@ function updateStrConv(source) {
             }
         }
         document.getElementById('cv-str-hex').value = hex.trim();
-        
     } else {
         let hexStr = document.getElementById('cv-str-hex').value.replace(/0x/gi, '').replace(/\s+/g, '').replace(/[^0-9a-fA-F]/g, '');
         let bytes = new Uint8Array(hexStr.length / 2);
         for (let i = 0; i < hexStr.length; i += 2) {
             bytes[i / 2] = parseInt(hexStr.substr(i, 2), 16);
         }
-        
+
         let txt = '';
         if (enc === 'utf8') {
             txt = new TextDecoder('utf-8').decode(bytes);
         } else if (enc === 'utf16le') {
             txt = new TextDecoder('utf-16le').decode(bytes);
         } else if (enc === 'ansi') {
-            txt = new TextDecoder('windows-1252').decode(bytes); 
+            txt = new TextDecoder('windows-1252').decode(bytes);
         }
         document.getElementById('cv-str-text').value = txt;
     }
@@ -296,17 +285,17 @@ function calcJump(source) {
     try {
         let currStr = document.getElementById('jc-curr').value.trim().replace(/^0x/i, '');
         if (!currStr) return;
-        
+
         let curr = BigInt('0x' + currStr);
 
         if (source === 'offset' || source === 'offset-dec') {
             let isDec = (source === 'offset-dec');
             let offStr = document.getElementById(isDec ? 'jc-off-dec' : 'jc-off-hex').value.trim();
             if (!offStr) return;
-            
+
             let offset = isDec ? BigInt(offStr) : BigInt('0x' + offStr.replace(/^0x/i, '').replace(/^-0x/i, '-'));
             let target = curr + offset;
-            
+
             document.getElementById('jc-target').value = '0x' + target.toString(16);
             if (isDec) {
                 let offHex = offset.toString(16);
@@ -314,21 +303,18 @@ function calcJump(source) {
             } else {
                 document.getElementById('jc-off-dec').value = offset.toString();
             }
-        } 
-        else if (source === 'target') {
+        } else if (source === 'target') {
             let tgtStr = document.getElementById('jc-target').value.trim().replace(/^0x/i, '');
             if (!tgtStr) return;
-            
+
             let target = BigInt('0x' + tgtStr);
             let offset = target - curr;
-            
+
             let offHex = offset.toString(16);
             document.getElementById('jc-off-hex').value = (offset < 0 ? '-0x' + offHex.replace('-', '') : '0x' + offHex);
             document.getElementById('jc-off-dec').value = offset.toString();
         }
-    } catch (e) {
-        // Ignore parsing errors
-    }
+    } catch (e) {}
 }
 
 // --- Custom Math.js RE Injections ---
@@ -355,7 +341,7 @@ math.import({
     }
 });
 
-// --- Dynamic Calculators Management (Default: Unlimited Float) ---
+// --- Dynamic Calculators Management ---
 let calcCounter = 0;
 
 function spawnCalculator(customTitle = null) {
@@ -478,33 +464,33 @@ function calcEvaluate(id) {
     let histBox = document.getElementById('calc-hist-' + id);
     let base = document.getElementById('calc-base-' + id).value;
     let width = document.getElementById('calc-width-' + id).value;
-    
+
     try {
         if (!screen.value.trim()) return;
         let expr = screen.value;
-        
+
         let parsedExpr = expr.replace(/\b([a-zA-Z0-9]+)\b/g, (match) => {
-            if (/^0[xbo][0-9a-zA-Z]+$/i.test(match)) return match; 
-            if (/^\d+$/.test(match)) return match; 
-            if (/^\d+e[\+\-]?\d+$/i.test(match)) return match; 
-            if (match.toLowerCase() === 'e') return match; 
-            if (/^[0-9a-fA-F]+$/.test(match)) return '0x' + match; 
-            return match; 
+            if (/^0[xbo][0-9a-zA-Z]+$/i.test(match)) return match;
+            if (/^\d+$/.test(match)) return match;
+            if (/^\d+e[\+\-]?\d+$/i.test(match)) return match;
+            if (match.toLowerCase() === 'e') return match;
+            if (/^[0-9a-fA-F]+$/.test(match)) return '0x' + match;
+            return match;
         });
-        
+
         let result = math.evaluate(parsedExpr);
-        
+
         if (width !== 'unlimited') {
             result = Number(BigInt.asUintN(parseInt(width), BigInt(Math.floor(result))));
         }
 
         let formattedResult = result;
         if (base === 'hex') {
-            formattedResult = result < 0 
+            formattedResult = result < 0
                 ? '-0x' + Math.abs(result).toString(16).toUpperCase()
                 : '0x' + result.toString(16).toUpperCase();
         } else if (base === 'bin') {
-            formattedResult = result < 0 
+            formattedResult = result < 0
                 ? '-0b' + Math.abs(result).toString(2)
                 : '0b' + result.toString(2);
         }
@@ -519,8 +505,11 @@ function calcEvaluate(id) {
     }
 }
 
-// --- Mass ASCII Table Generation (Top-To-Bottom, 3 Columns) ---
+// --- Dynamic Multi-Column ASCII Table Generation (Top-To-Bottom, Auto-Fitting) ---
 function generateAsciiTable() {
+    const container = document.getElementById('ascii-table-container');
+    if (!container) return;
+
     const controlDesc = [
         "NUL (Null char)", "SOH (Start of Header)", "STX (Start of Text)", "ETX (End of Text)",
         "EOT (End of Trans.)", "ENQ (Enquiry)", "ACK (Acknowledgement)", "BEL (Bell)",
@@ -532,22 +521,38 @@ function generateAsciiTable() {
         "FS (File Separator)", "GS (Group Separator)", "RS (Record Separator)", "US (Unit Separator)"
     ];
 
-    let html = '<div style="display:flex; gap:15px; width:100%;">';
-    
-    for (let col = 0; col < 3; col++) {
-        html += `<div style="flex:1; background:#111; border: 1px solid var(--border); padding: 5px;">`;
+    const colsSelect = document.getElementById('ascii-cols-select');
+    const colSetting = colsSelect ? colsSelect.value : 'auto';
+    let numCols = 3;
+
+    if (colSetting === 'auto') {
+        const panel = document.getElementById('asciiPanel');
+        const availW = container.clientWidth || (panel && panel.clientWidth) || Math.max(300, window.innerWidth - 360);
+        const fontPx = (typeof tabFontSizes !== 'undefined' && tabFontSizes['ascii']) ? tabFontSizes['ascii'] : 13;
+        const minColW = Math.max(225, Math.round(fontPx * 18.5));
+        numCols = Math.max(1, Math.min(8, Math.floor((availW + 12) / (minColW + 12))));
+    } else {
+        numCols = Math.max(1, Math.min(8, parseInt(colSetting, 10) || 3));
+    }
+
+    const perCol = Math.ceil(256 / numCols);
+    let html = '<div style="display:flex; gap:12px; width:100%; align-items:flex-start;">';
+
+    for (let col = 0; col < numCols; col++) {
+        let start = col * perCol;
+        let end = Math.min(start + perCol, 256);
+        if (start >= 256) break;
+
+        html += `<div style="flex:1; min-width:0; background:#111; border: 1px solid var(--border); padding: 5px;">`;
         html += `<div class="ascii-row ascii-header">
                     <div>Dec</div><div>Hex</div><div>Oct</div><div style="text-align:center;">Char</div><div>Desc</div>
                  </div>`;
-        
-        let start = col * 86;
-        let end = Math.min(start + 86, 256);
-        
+
         for (let i = start; i < end; i++) {
             let dec = i.toString().padStart(3, '0');
             let hex = i.toString(16).padStart(2, '0').toUpperCase();
             let oct = i.toString(8).padStart(3, '0');
-            
+
             let char = '';
             let desc = '';
             let isCtrl = false;
@@ -583,7 +588,7 @@ function generateAsciiTable() {
         }
         html += `</div>`;
     }
-    
+
     html += `</div>`;
-    document.getElementById('ascii-table-container').innerHTML = html;
+    container.innerHTML = html;
 }

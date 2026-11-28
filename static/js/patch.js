@@ -23,27 +23,25 @@ function strToHex() {
 }
 
 async function runBinpatch(mode) {
-    if(!binaryPath) return alert("Please load a binary first.");
+    if (!binaryPath) return alert("Please load a binary first.");
     let payload = { binary_path: binaryPath, mode: mode };
 
-    if(mode === 'write') {
+    if (mode === 'write') {
         payload.offset = document.getElementById('bp-w-offset').value;
         payload.hex = document.getElementById('bp-w-hex').value;
         payload.backup = document.getElementById('bp-w-backup').checked;
         payload.is_va = document.getElementById('bp-w-isva').checked;
-        if(!payload.offset || !payload.hex) return alert("Offset and Hex are required for patching.");
-    } 
-    else if(mode === 'find') {
+        if (!payload.offset || !payload.hex) return alert("Offset and Hex are required for patching.");
+    } else if (mode === 'find') {
         payload.hex = document.getElementById('bp-f-hex').value;
         payload.heuristic = document.querySelector('input[name="bp-f-type"]:checked').value === 'heuristic';
         payload.size = document.getElementById('bp-f-size').value;
         payload.all = document.getElementById('bp-f-all').checked;
-        if(!payload.hex) return alert("Hex pattern required for searching.");
-    }
-    else if(mode === 'resolve') {
+        if (!payload.hex) return alert("Hex pattern required for searching.");
+    } else if (mode === 'resolve') {
         let rType = document.querySelector('input[name="bp-r-type"]:checked').value;
-        if(rType === 'main') payload.target = '-m';
-        else if(rType === 'entry') payload.target = '-e';
+        if (rType === 'main') payload.target = '-m';
+        else if (rType === 'entry') payload.target = '-e';
         else {
             payload.target = document.getElementById('bp-r-target').value;
             payload.is_va = document.getElementById('bp-r-isva').checked;
@@ -56,9 +54,23 @@ async function runBinpatch(mode) {
     document.getElementById('bp-output').innerText = "Running binpatch...";
     trackAction("BINPATCH", { mode: mode, payload: payload });
 
-    const res = await fetch(`${API}/binpatch`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+    const res = await fetch(`${API}/binpatch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
     const data = await res.json();
     document.getElementById('bp-output').innerText = data.output || data.error;
+
+    // Immediately invalidate cached views so patched bytes appear instantly without reload
+    if (mode === 'write' && data && !data.error) {
+        delete tabDataCache[binaryPath + '|||disasm'];
+        delete tabDataCache[binaryPath + '|||hexdump'];
+        delete tabDataCache[binaryPath + '|||foundStrings'];
+        if (currentTab === 'disasm' && typeof loadDisasm === 'function') loadDisasm(true);
+        else if (currentTab === 'hexdump' && typeof runCmd === 'function') runCmd('hexdump', 'hexdump', true);
+        else if (currentTab === 'foundStrings' && typeof loadFoundStrings === 'function') loadFoundStrings(true);
+    }
 }
 
 async function convertAsmToHex() {
@@ -69,7 +81,9 @@ async function convertAsmToHex() {
     trackAction("ASM_TO_HEX", { arch: arch });
 
     const res = await fetch(`${API}/assemble`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asm: asm, arch: arch })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asm: asm, arch: arch })
     });
     const data = await res.json();
     if (data.error) {
@@ -88,7 +102,9 @@ async function convertHexToAsm() {
     trackAction("HEX_TO_ASM", { arch: arch });
 
     const res = await fetch(`${API}/disassemble_raw`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hex: hex, arch: arch })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hex: hex, arch: arch })
     });
     const data = await res.json();
     if (data.error) {
@@ -99,144 +115,20 @@ async function convertHexToAsm() {
     }
 }
 
-/* -------------------------------------
-   IDE & CODE EDITOR (PERSISTENT ENGINE)
-----------------------------------------*/
-let ideEditor = null;
-let ideTypingTimer = null;
-
+/* -----------------------------------------------------
+   COMPILER, CUSTOM TOOLCHAINS & PATCH HISTORY BRIDGE
+--------------------------------------------------------*/
 const cDefault = `#include <stdio.h>\n\nint main() {\n    printf("Hello World!\\n");\n    return 0;\n}`;
 const cppDefault = `#include <iostream>\n\nint main() {\n    std::cout << "Hello World!" << std::endl;\n    return 0;\n}`;
 const nasmDefault = `section .data\n    msg db "Hello World!", 10\n    msg_len equ $ - msg\n\nsection .text\n    global _start\n_start:\n    mov rax, 1\n    mov rdi, 1\n    mov rsi, msg\n    mov rdx, msg_len\n    syscall\n    mov rax, 60\n    xor rdi, rdi\n    syscall`;
 const fasmDefault = `format ELF64 executable 3\nsegment readable executable\nentry _start\n_start:\n    mov rax, 1\n    mov rdi, 1\n    mov rsi, msg\n    mov rdx, msg_len\n    syscall\n    mov rax, 60\n    xor rdi, rdi\n    syscall\n\nsegment readable writeable\n    msg db 'Hello World!', 10\n    msg_len = $ - msg`;
 const gasDefault = `.data\nmsg:\n    .ascii "Hello World!\\n"\n    msg_len = . - msg\n\n.text\n.global _start\n_start:\n    mov $1, %rax\n    mov $1, %rdi\n    lea msg, %rsi\n    mov $msg_len, %rdx\n    syscall\n    mov $60, %rax\n    xor %rdi, %rdi\n    syscall`;
 const armGasDefault = `.data\nmsg:\n    .ascii "Hello World!\\n"\n    msg_len = . - msg\n\n.text\n.global _start\n_start:\n    mov r0, #1\n    ldr r1, =msg\n    ldr r2, =msg_len\n    mov r7, #4\n    swi 0\n    mov r0, #0\n    mov r7, #1\n    swi 0`;
+const aarch64GasDefault = `.data\nmsg:\n    .ascii "Hello World!\\n"\n    msg_len = . - msg\n\n.text\n.global _start\n_start:\n    mov x0, #1\n    adr x1, msg\n    mov x2, #msg_len\n    mov x8, #64\n    svc #0\n    mov x0, #0\n    mov x8, #93\n    svc #0`;
 const otherDefault = `// Custom Code / Script / Toolchain Input\n\n`;
-
-let ideFiles = JSON.parse(localStorage.getItem('htre_ide_files') || 'null') || [ { name: "main.c", lang: "c", compiler: "gcc", content: cDefault } ];
-let activeIdeFile = parseInt(localStorage.getItem('htre_active_ide_file') || '0', 10);
-if (isNaN(activeIdeFile) || activeIdeFile < 0 || activeIdeFile >= ideFiles.length) {
-    activeIdeFile = 0;
-}
-
-function saveIdeFilesState() {
-    localStorage.setItem('htre_ide_files', JSON.stringify(ideFiles));
-    localStorage.setItem('htre_active_ide_file', activeIdeFile.toString());
-}
 
 function saveCompiledBinariesState() {
     localStorage.setItem('htre_compiled_binaries', JSON.stringify(compiledBinariesList));
-}
-
-function initIdeEditor() {
-    if (!ideEditor) {
-        ideEditor = ace.edit("ide-editor");
-        ideEditor.setTheme("ace/theme/vibrant_ink");
-        ideEditor.session.setMode("ace/mode/c_cpp");
-
-        ideEditor.on("change", () => {
-            if(ideFiles[activeIdeFile]) {
-                ideFiles[activeIdeFile].content = ideEditor.getValue();
-                saveIdeFilesState();
-            }
-            clearTimeout(ideTypingTimer);
-            ideTypingTimer = setTimeout(() => {
-                trackAction("IDE_TYPING", { file: ideFiles[activeIdeFile].name, length: ideEditor.getValue().length });
-            }, 2000);
-        });
-
-        ideEditor.on("copy", (text) => { trackAction("IDE_COPY", { text: text, length: text.length }); });
-        ideEditor.on("paste", (text) => { trackAction("IDE_PASTE", { text: text, length: text.length }); });
-    }
-    populateCompilersDropdown();
-    renderIdeFileManager();
-    renderCompiledBinaries();
-
-    switchIdeFile(activeIdeFile);
-}
-
-function renderIdeFileManager() {
-    const list = document.getElementById('ide-file-list');
-    if (!list) return;
-    list.innerHTML = '';
-    ideFiles.forEach((f, idx) => {
-        const item = document.createElement('div');
-        item.className = 'ide-file-item' + (idx === activeIdeFile ? ' active' : '');
-        item.innerHTML = `<span style="flex:1;" ondblclick="renameIdeFile(${idx})">📄 ${escapeHTML(f.name)}</span> 
-                          <span class="ide-tab-close" onclick="closeIdeFile(${idx}, event)">×</span>`;
-        item.onclick = () => switchIdeFile(idx);
-        list.appendChild(item);
-    });
-}
-
-function createNewIdeFile() {
-    const fName = prompt("Enter file name (e.g. exploit.c, shellcode.asm, test.src):", "newfile.c");
-    if (!fName) return;
-    trackAction("IDE_CREATE_FILE", { name: fName });
-    let lang = fName.endsWith('.cpp') ? 'cpp' : (fName.endsWith('.asm') || fName.endsWith('.s') ? 'asm' : (fName.endsWith('.c') ? 'c' : 'other'));
-    let comp = lang === 'cpp' ? 'g++' : (lang === 'asm' ? 'nasm' : (lang === 'c' ? 'gcc' : 'custom'));
-    let def = lang === 'cpp' ? cppDefault : (lang === 'asm' ? nasmDefault : (lang === 'c' ? cDefault : otherDefault));
-
-    ideFiles.push({ name: fName, lang: lang, compiler: comp, content: def });
-    activeIdeFile = ideFiles.length - 1;
-    saveIdeFilesState();
-    switchIdeFile(activeIdeFile);
-}
-
-function switchIdeFile(idx) {
-    if (idx < 0 || idx >= ideFiles.length) return;
-    activeIdeFile = idx;
-    saveIdeFilesState();
-
-    const f = ideFiles[idx];
-    document.getElementById('ide-lang').value = f.lang;
-    populateCompilersDropdown();
-    document.getElementById('ide-compiler').value = f.compiler;
-
-    let aceMode = "ace/mode/c_cpp";
-    if (f.lang === 'asm') aceMode = "ace/mode/assembly_x86";
-    else if (f.lang === 'other') aceMode = "ace/mode/text";
-
-    ideEditor.session.setMode(aceMode);
-    ideEditor.setValue(f.content, -1);
-
-    const flagsWrapper = document.getElementById('ide-flags-wrapper');
-    const simpleFlags = document.getElementById('ide-simple-options');
-
-    if (flagsWrapper && simpleFlags) {
-        if (f.lang === 'c' || f.lang === 'cpp') {
-            flagsWrapper.style.display = 'block';
-            simpleFlags.style.display = 'none';
-        } else if (f.lang === 'other') {
-            flagsWrapper.style.display = 'none';
-            simpleFlags.style.display = 'block';
-        } else {
-            flagsWrapper.style.display = 'none';
-            simpleFlags.style.display = 'none';
-        }
-    }
-
-    renderIdeFileManager();
-    trackAction("IDE_SWITCH_FILE", { file: f.name });
-}
-
-function renameIdeFile(idx) {
-    const newName = prompt("Rename file:", ideFiles[idx].name);
-    if (newName) { 
-        ideFiles[idx].name = newName; 
-        saveIdeFilesState();
-        renderIdeFileManager(); 
-        trackAction("IDE_RENAME_FILE", { new_name: newName });
-    }
-}
-
-function closeIdeFile(idx, e) {
-    e.stopPropagation();
-    if (ideFiles.length === 1) return alert("Cannot close the last file.");
-    ideFiles.splice(idx, 1);
-    if (activeIdeFile >= ideFiles.length) activeIdeFile = ideFiles.length - 1;
-    saveIdeFilesState();
-    switchIdeFile(activeIdeFile);
 }
 
 function populateCompilersDropdown() {
@@ -278,11 +170,34 @@ function populateCompilersDropdown() {
     checkCustomDeleteButton();
 }
 
+function openCustomCompilerModal() {
+    const modal = document.getElementById('customCompilerModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    const w = modal.offsetWidth || 560;
+    modal.style.left = Math.max(10, (window.innerWidth - w) / 2) + 'px';
+    modal.style.top = '60px';
+    topZIndex += 2;
+    modal.style.zIndex = topZIndex;
+}
+
+function closeCustomCompilerModal() {
+    const modal = document.getElementById('customCompilerModal');
+    if (modal) modal.style.display = 'none';
+    const activeNode = (typeof ideFindNode === 'function') ? ideFindNode(ideCurrentActiveId) : null;
+    const select = document.getElementById('ide-compiler');
+    if (select && select.value === 'ADD_CUSTOM') {
+        select.value = (activeNode && activeNode.compiler) ? activeNode.compiler : 'gcc';
+    }
+}
+
 function checkCompilerSelection() {
     const select = document.getElementById('ide-compiler');
+    if (!select) return;
     if (select.value === 'ADD_CUSTOM') {
-        document.getElementById('customCompilerModal').style.display = 'block';
-        select.value = ideFiles[activeIdeFile].compiler || 'gcc'; 
+        openCustomCompilerModal();
+        const activeNode = (typeof ideFindNode === 'function') ? ideFindNode(ideCurrentActiveId) : null;
+        select.value = (activeNode && activeNode.compiler) ? activeNode.compiler : 'gcc';
     } else {
         updateIdeDefaults();
         checkCustomDeleteButton();
@@ -292,7 +207,7 @@ function checkCompilerSelection() {
 function checkCustomDeleteButton() {
     const select = document.getElementById('ide-compiler');
     const btn = document.getElementById('btnDeleteCustomCompiler');
-    if (!btn) return;
+    if (!btn || !select) return;
     const isCustom = customCompilers.find(c => c.name === select.value);
     btn.style.display = isCustom ? 'inline-block' : 'none';
 }
@@ -335,10 +250,13 @@ function saveCustomCompiler() {
 }
 
 function updateIdeDefaults() {
-    const lang = document.getElementById('ide-lang').value;
-    const compName = document.getElementById('ide-compiler').value;
+    const langEl = document.getElementById('ide-lang');
+    const compEl = document.getElementById('ide-compiler');
+    if (!langEl || !compEl) return;
+
+    const lang = langEl.value;
+    const compName = compEl.value;
     let def = cDefault;
-    let mode = "ace/mode/c_cpp";
 
     const flagsWrapper = document.getElementById('ide-flags-wrapper');
     const simpleFlags = document.getElementById('ide-simple-options');
@@ -356,14 +274,14 @@ function updateIdeDefaults() {
         }
     }
 
-    if (lang === 'c') { def = cDefault; }
-    else if (lang === 'cpp') { def = cppDefault; }
-    else if (lang === 'other') { def = otherDefault; mode = "ace/mode/text"; }
+    if (lang === 'c') def = cDefault;
+    else if (lang === 'cpp') def = cppDefault;
+    else if (lang === 'other') def = otherDefault;
     else if (lang === 'asm') {
-        mode = "ace/mode/assembly_x86";
         if (compName === 'fasm') def = fasmDefault;
-        else if (compName.includes('gas') || compName.includes('as')) def = gasDefault;
+        else if (compName === 'aarch64-linux-gnu-as') def = aarch64GasDefault;
         else if (compName.includes('arm')) def = armGasDefault;
+        else if (compName.includes('gas') || compName.includes('as')) def = gasDefault;
         else def = nasmDefault;
     }
 
@@ -372,25 +290,37 @@ function updateIdeDefaults() {
         def = custom.code;
     }
 
-    if(ideFiles[activeIdeFile]) {
-        ideFiles[activeIdeFile].lang = lang;
-        ideFiles[activeIdeFile].compiler = compName;
+    const node = (typeof ideFindNode === 'function') ? ideFindNode(ideCurrentActiveId) : null;
+    if (node && node.type === 'file') {
+        node.lang = lang;
+        node.compiler = compName;
 
-        const knownDefaults = [cDefault, cppDefault, nasmDefault, fasmDefault, gasDefault, armGasDefault, otherDefault];
-        customCompilers.forEach(c => knownDefaults.push(c.code));
+        const editor = window.ideActiveEditors ? window.ideActiveEditors[node.id] : null;
+        const curContent = editor ? editor.getValue() : (node.content || '');
+        const knownDefaults = [cDefault, cppDefault, nasmDefault, fasmDefault, gasDefault, armGasDefault, aarch64GasDefault, otherDefault];
+        customCompilers.forEach(c => { if (c.code) knownDefaults.push(c.code); });
 
-        if (knownDefaults.includes(ideFiles[activeIdeFile].content) || ideFiles[activeIdeFile].content.trim() === '') {
-            ideFiles[activeIdeFile].content = def;
-            ideEditor.setValue(def, -1);
+        if (knownDefaults.includes(curContent) || curContent.trim() === '') {
+            node.content = def;
+            if (editor) editor.setValue(def, -1);
         }
-        ideEditor.session.setMode(mode);
-        saveIdeFilesState();
+
+        if (editor && typeof ideGetAceModePath === 'function') {
+            editor.session.setMode(ideGetAceModePath(node.name, lang));
+        }
+
+        if (typeof ideSaveTree === 'function') ideSaveTree();
     }
 }
 
 function toggleMoreFlags() {
     const div = document.getElementById('ide-more-flags');
     div.style.display = (div.style.display === 'block') ? 'none' : 'block';
+    setTimeout(() => {
+        if (window.ideActiveEditors) {
+            for (const k in window.ideActiveEditors) window.ideActiveEditors[k].resize();
+        }
+    }, 20);
 }
 
 function getCompiledFlags() {
@@ -406,10 +336,20 @@ function getCompiledFlags() {
 }
 
 async function compileCodeOnly() {
-    initIdeEditor();
-    const code = ideEditor.getValue();
+    if (typeof initIdeEditor === 'function') await initIdeEditor();
+
+    const node = (typeof ideFindNode === 'function') ? ideFindNode(ideCurrentActiveId) : null;
+    if (!node || node.type !== 'file') {
+        return alert("Please open a source file in Code IDE first.");
+    }
+
+    const editor = window.ideActiveEditors ? window.ideActiveEditors[node.id] : null;
+    const code = editor ? editor.getValue() : (node.content || '');
+    node.content = code;
+    if (typeof ideSaveTree === 'function') await ideSaveTree();
+
     const lang = document.getElementById('ide-lang').value;
-    let compName = document.getElementById('ide-compiler').value;
+    const compName = document.getElementById('ide-compiler').value;
 
     let execPath = compName;
     let cmdPattern = '';
@@ -419,15 +359,26 @@ async function compileCodeOnly() {
         cmdPattern = custom.cmdPattern || '';
     }
 
-    const options = (lang === 'asm') ? '' : getCompiledFlags(); 
+    const options = (lang === 'asm' && !custom) ? '' : getCompiledFlags();
+    const fullPath = ((typeof ideGetFullPath === 'function' ? ideGetFullPath(node.id) : null) || node.name).replace(/^\/+/, '');
+    const projectFiles = typeof ideCollectAllFiles === 'function' ? ideCollectAllFiles() : [];
 
-    document.getElementById('ide-output').innerText = "Compiling with " + compName + "...\nFlags: " + options;
-    trackAction("COMPILE_CODE_EXEC", { lang, compiler: compName, options });
+    document.getElementById('ide-output').innerText = `Compiling ${node.name} with ${compName}...\nFlags: ${options}`;
+    trackAction("COMPILE_CODE_EXEC", { file: node.name, lang, compiler: compName, options });
 
     const res = await fetch(`${API}/compile`, {
-        method: 'POST', 
-        headers: { 'Content-Type': 'application/json' }, 
-        body: JSON.stringify({ code, lang, compiler: execPath, options, cmd_pattern: cmdPattern })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            code: code,
+            lang: lang,
+            compiler: execPath,
+            options: options,
+            cmd_pattern: cmdPattern,
+            filename: node.name,
+            filepath: fullPath,
+            project_files: projectFiles
+        })
     });
     const data = await res.json();
 
@@ -457,7 +408,7 @@ function renderCompiledBinaries() {
     list.innerHTML = '';
 
     if (compiledBinariesList.length === 0) {
-        list.innerHTML = '<div style="color:#666; font-style:italic; padding: 5px;">No binaries compiled yet.</div>';
+        list.innerHTML = '<div style="color:#666; font-style:italic; padding: 6px;">No binaries compiled yet.</div>';
         return;
     }
 
@@ -465,8 +416,8 @@ function renderCompiledBinaries() {
         const item = document.createElement('div');
         item.className = 'ide-file-item compiled';
         item.innerHTML = `
-            <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${bin.path}">⚙ ${escapeHTML(bin.name)}</span> 
-            <span style="color:#55aaff; font-size:0.8em; margin-right:6px;">[${bin.compiler}]</span>
+            <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHTML(bin.path)}">⚙ ${escapeHTML(bin.name)}</span> 
+            <span style="color:#55aaff; font-size:0.8em; margin-right:6px;">[${escapeHTML(bin.compiler)}]</span>
             <span class="ide-tab-close" onclick="removeCompiledBinary(${idx}, event)" title="Remove from list">×</span>
         `;
         item.onclick = () => loadIdeBinary(bin.path);
@@ -481,10 +432,34 @@ function loadIdeBinary(path) {
     loadBinary();
 }
 
+document.addEventListener('DOMContentLoaded', () => {
+    const ccModal = document.getElementById('customCompilerModal');
+    const ccHeader = document.getElementById('customCompilerHeader');
+    if (!ccModal || !ccHeader) return;
+    let isDown = false, offset = [0, 0];
+
+    ccHeader.addEventListener('mousedown', (e) => {
+        if (e.target.closest('.win-ctrl-btn')) return;
+        isDown = true;
+        topZIndex += 2;
+        ccModal.style.zIndex = topZIndex;
+        offset = [ccModal.offsetLeft - e.clientX, ccModal.offsetTop - e.clientY];
+    });
+    document.addEventListener('mouseup', () => { isDown = false; });
+    document.addEventListener('mousemove', (e) => {
+        if (!isDown) return;
+        e.preventDefault();
+        ccModal.style.left = Math.max(0, Math.min(window.innerWidth - 100, e.clientX + offset[0])) + 'px';
+        ccModal.style.top = Math.max(0, Math.min(window.innerHeight - 50, e.clientY + offset[1])) + 'px';
+    });
+});
+
 async function loadPatchHistory() {
     if (!binaryPath) return;
     const res = await fetch(`${API}/patch_history`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ binary_path: binaryPath })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath })
     });
     const data = await res.json();
     const list = document.getElementById('bp-history-list');
@@ -497,10 +472,10 @@ async function loadPatchHistory() {
         const name = h.split('/').pop();
         list.innerHTML += `
             <div class="history-item-row">
-                <span title="${h}">${escapeHTML(name)}</span>
+                <span title="${escapeHTML(h)}">${escapeHTML(name)}</span>
                 <div>
-                    <button class="history-restore-btn" onclick="restorePatch('${h}')">Restore</button>
-                    <button class="history-delete-btn" onclick="deletePatchBackup('${h}')" title="Delete backup file">🗑</button>
+                    <button class="history-restore-btn" onclick="restorePatch('${h.replace(/'/g, "\\'")}')">Restore</button>
+                    <button class="history-delete-btn" onclick="deletePatchBackup('${h.replace(/'/g, "\\'")}')" title="Delete backup file">🗑</button>
                 </div>
             </div>
         `;
@@ -511,7 +486,9 @@ async function deletePatchBackup(backupPath) {
     if (!confirm(`Are you sure you want to permanently delete this backup?\n${backupPath}`)) return;
     trackAction("DELETE_PATCH_BACKUP", { backup: backupPath });
     const res = await fetch(`${API}/delete_patch_backup`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ backup_path: backupPath })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup_path: backupPath })
     });
     const data = await res.json();
     if (data.success) {
@@ -525,11 +502,16 @@ async function restorePatch(backupPath) {
     if (!confirm("Are you sure you want to revert to this version? Current binary will be overwritten.")) return;
     trackAction("RESTORE_PATCH", { backup: backupPath });
     const res = await fetch(`${API}/restore_patch`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ binary_path: binaryPath, backup_path: backupPath })
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ binary_path: binaryPath, backup_path: backupPath })
     });
     const data = await res.json();
     if (data.success) {
         alert("Restored successfully. Reloading...");
+        delete tabDataCache[binaryPath + '|||disasm'];
+        delete tabDataCache[binaryPath + '|||hexdump'];
+        delete tabDataCache[binaryPath + '|||foundStrings'];
         loadBinary();
     } else {
         alert("Failed to restore: " + data.error);

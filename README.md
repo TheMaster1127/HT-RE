@@ -1,184 +1,149 @@
-# ⚡ HT-RE – Web-Based Reverse Engineering & Binary Analysis Environment
+# ⚡ HT-RE / IDREE – Integrated Development Reverse Engineering Environment
+
+> **A dependency-light, high-performance, web-based binary analysis suite, native terminal debugger, and low-level development environment built natively for 64-bit Linux (`x86_64` and `aarch64`).**
 
 ---
 
 ## 📑 Table of Contents
 
-1. [Introduction](#introduction)
-2. [Why Use HT-RE?](#why-use-ht-re)
-3. [Core Feature Highlights](#core-feature-highlights)
-4. [Architecture Overview](#architecture-overview)
-5. [Prerequisites & Dependencies](#prerequisites--dependencies)
-6. [Installing `binpatch` (Required Dependency)](#installing-binpatch-required-dependency)
-7. [Installation & Setup](#installation--setup)
-8. [Comprehensive Workflow & Usage Guide](#comprehensive-workflow--usage-guide)
-9. [Tutorial: Debugging PIE & Stripped Binaries](#tutorial-debugging-pie--stripped-binaries)
-10. [Project Workspaces & Multi-Binary Tabs](#project-workspaces--multi-binary-tabs)
-11. [Floating Multi-Window Desktop (MWM)](#floating-multi-window-desktop-mwm)
-12. [Embedded Multi-File C/C++ & Assembly IDE](#embedded-multi-file-cc--assembly-ide)
-13. [Run / Trace / Hook (Debugger, Emulation & Syscalls)](#run--trace--hook-debugger-emulation--syscalls)
-14. [Firmware & Signature Scanner (`binwalk`)](#firmware--signature-scanner-binwalk)
-15. [RE Scientific Calculators & Converter Suite](#re-scientific-calculators--converter-suite)
-16. [Headless Ghidra & Combined Decompilation](#headless-ghidra--combined-decompilation)
-17. [Dis/Assembler & `binpatch` Interface](#disassembler--binpatch-interface)
-18. [Granular JSON Workspace Exporter](#granular-json-workspace-exporter)
-19. [Workflow Exporting (AI / Peer Sharing)](#workflow-exporting-ai--peer-sharing)
-20. [License](#license)
+1. [Introduction](#1-introduction)
+2. [The Core Philosophy](#2-the-core-philosophy)
+3. [Architecture Overview](#3-architecture-overview)
+4. [Key Capabilities & Feature Matrix](#4-key-capabilities--feature-matrix)
+5. [Prerequisites & System Setup](#5-prerequisites--system-setup)
+6. [Installation & Launch](#6-installation--launch)
+7. [Comprehensive Workflow Tour](#7-comprehensive-workflow-tour)
+   - [7.1 Binary Inspection & Multi-Project Workspaces](#71-binary-inspection--multi-project-workspaces)
+   - [7.2 Disassembly & RIP-Relative String Inlining](#72-disassembly--rip-relative-string-inlining)
+   - [7.3 Kuna & Ghidra Dual-Engine Decompilation](#73-kuna--ghidra-dual-engine-decompilation)
+   - [7.4 Embedded Real Native TUI Terminal Debugger (`bin-debug-friendly`)](#74-embedded-real-native-tui-terminal-debugger-bin-debug-friendly)
+   - [7.5 Autonomous Execution Mapper (`--map`)](#75-autonomous-execution-mapper---map)
+   - [7.6 Lifecycle Heap Dumper (`heap_dump.py`)](#76-lifecycle-heap-dumper-heap_dumppy)
+   - [7.7 Dynamic Stack & Register String Extractor (`stack_strings.py`)](#77-dynamic-stack--register-string-extractor-stack_stringspy)
+   - [7.8 Sandboxed Live Strace & Network Interception](#78-sandboxed-live-strace--network-interception)
+   - [7.9 Clean Firmware & In-Memory Entropy Scanner (`binwalk`)](#79-clean-firmware--in-memory-entropy-scanner-binwalk)
+   - [7.10 The Code IDE (Snippet Saver Engine + Toolchain Compilers)](#710-the-code-ide-snippet-saver-engine--toolchain-compilers)
+   - [7.11 Binary Patching, Search & Resolve (`binpatch`)](#711-binary-patching-search--resolve-binpatch)
+   - [7.12 Bi-Directional Dis/Assembler](#712-bi-directional-disassembler)
+   - [7.13 RE Scientific Calculators & Multi-Encoding Strings](#713-re-scientific-calculators--multi-encoding-strings)
+   - [7.14 Auto-Reflowing Dynamic Multi-Column ASCII Reference](#714-auto-reflowing-dynamic-multi-column-ascii-reference)
+   - [7.15 Floating Multi-Window Desktop (MWM)](#715-floating-multi-window-desktop-mwm)
+   - [7.16 Granular JSON Workspace Exporter](#716-granular-json-workspace-exporter)
+   - [7.17 Workflow Activity Tracking & AI Prompt Export](#717-workflow-activity-tracking--ai-prompt-export)
+8. [Debugging Complex Targets (PIE, Stripped & `sstrip`ped)](#8-debugging-complex-targets-pie-stripped--sstripped)
+9. [Air-Gapped Bubblewrap Security Model](#9-air-gapped-bubblewrap-security-model)
+10. [License](#10-license)
 
 ---
 
-## Introduction
+## 1. Introduction
 
-`HT-RE` is a dependency-light, high-performance, web-based Graphical User Interface and reverse engineering suite natively designed for Linux. It unifies standard GNU utilities (`objdump`, `readelf`, `xxd`, `strings`, `as`, `objcopy`), the NSA Ghidra Headless Decompiler (`analyzeHeadless`), an interactive GDB/MI debugger with QEMU user-mode emulation, live system call & socket tracing, an embedded multi-file C/C++/Assembly IDE, an infinite spawnable RE scientific calculator arsenal, firmware signature analysis (`binwalk`), and the `binpatch` binary patching tool into a responsive, zero-build single-page web workspace.
+`HT-RE` (evolving into **IDREE** — *Integrated Development Reverse Engineering Environment*) is an all-in-one low-level cockpit designed to eliminate the friction of juggling terminals, disassemblers, decompilers, standalone scratchpads, and external compilers.
 
-Instead of juggling multiple terminal windows, heavyweight desktop GUI disassemblers, hex editors, and external scratchpads, `HT-RE` provides a consolidated environment with persistent SHA-256 disk caching, real-time scroll synchronization, multi-binary project management, dynamic execution tracing, and floating multi-window analysis.
-
----
-
-## Why Use HT-RE?
-
-Traditional reverse engineering workflows often involve switching between terminals, disassemblers, decompilers, standalone calculators, and patch tools. `HT-RE` solves these workflow bottlenecks:
-
-- **Zero Frontend Build Pipeline:** 100% Vanilla JavaScript executing directly on the browser's V8 engine with sub-millisecond DOM manipulation and no Webpack, Babel, or Node.js runtime required.
-- **Dynamic Emulation & Live Inspection:** Debug and step through x86-64, ARM, and AArch64 binaries inside user-mode QEMU with real-time CPU register inspection, memory extraction, and in-flight register value editing.
-- **Pseudo-Terminal (PTY) Output:** Solves the notorious C library block-buffering issue. You will see `printf` output instantly in the terminal without having to wait for the program to exit or flush.
-- **Live System Call & Socket Extraction:** Capture `write()`, `mmap()`, `execve()`, and socket communications (`connect`, `sendto`, `recvfrom`) in real time as the program executes.
-- **Dedicated Target Program I/O Terminal:** View program standard output (`stdout`) and standard error (`stderr`) isolated from debugger internal logs.
-- **Persistent SHA-256 Decompilation Caching:** Background Ghidra decompilation results are indexed permanently on disk by file hash (`.htre_cache/<sha256>.json`), eliminating redundant decompilation across sessions.
-- **True Multi-Project Workspaces:** Load and switch between multiple ELF binaries in top-bar tabs without losing disassembly state, scroll positions, debugger breakpoints, calculator inputs, or open floating windows.
-- **Snapshot Navigation & Jump History:** Click memory addresses in disassembly, headers, or strings to jump directly to instruction offsets, and use the `◀` (Back) button to return to your exact previous pixel and line coordinates.
-- **Embedded C/C++/Assembly IDE:** Write, compile, and immediately load binaries directly into HT-RE using standard or custom cross-compilers with granular compilation flags.
+It runs locally on **Linux** (targeting **ELF64 `x86_64` and `aarch64`**) with zero frontend build tools (no Node.js, Webpack, or Babel required). It connects standard GNU binary utilities, modern Rust decompilation (**Kuna**), NSA Ghidra Headless fallback, a real embedded xterm.js terminal session running **`bin-debug-friendly`** inside an air-gapped **Bubblewrap (`bwrap`)** sandbox, and a full-featured multi-file code IDE into a unified web workspace.
 
 ---
 
-## Core Feature Highlights
+## 2. The Core Philosophy
 
-- **Multi-Project Workspace Tabs:** Seamlessly switch between multiple open binaries while preserving independent scroll positions, active tab states, debugger breakpoints, and isolated calculator scratchpads.
-- **Run / Trace / Hook (Interactive Debugger & Tracing Engine):**
-  - Multi-architecture execution with user-mode QEMU (`qemu-x86_64`, `qemu-arm`, `qemu-aarch64`) or native host execution via secure PTY streams.
-  - GDB/MI machine interface control: Start, Continue, Step In (single instruction), Step Over, and Stop.
-  - Breakpoint manager supporting raw virtual memory addresses (e.g. `0x401140`) and symbol name offsets (e.g. `*main+0x7c`).
-  - Live CPU Registers grid: Displays all general-purpose and instruction pointer registers with on-the-fly value editing.
-  - Memory & Stack Inspector: Dump paginated hex blocks of live running memory and scroll up/down dynamically.
-  - Dual-stream capture: Captures live system calls via QEMU `-strace` and program console output (`stdout`/`stderr`) in isolated terminals.
-  - Universal font zooming (`A+` / `A-`) scaling all debug terminals and register cards.
-- **Firmware & Signature Scanner (`binwalk`):**
-  - Scan for embedded headers, archives, and compressed file structures.
-  - Extract payloads (`-e`) with an interactive directory tree viewer.
-  - Calculate and plot file entropy metrics (`-E`).
-- **Floating Multi-Window Desktop Environment:**
-  - Multi-tab floating windows with independent `Ace Editor` instances (`vibrant_ink` theme).
-  - HTML5 drag-and-drop tab reordering and right-click tab detaching ("Pop into New Window").
-  - Window controls: Center on screen, minimize to top taskbar dock, maximize, and resize.
-  - Interactive font scaling (`A+` / `A-`) and symbol double-click jumping in decompiled source.
-  - Context menu inline token converter (Hex ↔ Dec ↔ ASCII).
-- **High-Performance Virtual DOM Scroller:** Renders 100,000+ line disassemblies smoothly using windowed DOM translation and real-time scroll recording.
-- **Permanent Tab Memory:** Preserves outputs and exact scroll positions across all views (`Disassembly`, `Hex Dump`, `Strings`, `Found Strings`, `Header / Info`, `Sections`, `Relocs`, `Run / Trace / Hook`).
-- **Ghidra "All in One" Combined View:** Stitches all Ghidra-decompiled C/C++ functions into a single source view, filtering compiler stubs and pinning `main` (or `_start`) to the bottom for readable top-down execution flow.
-- **Embedded Multi-File Compiler IDE:**
-  - Create, rename, edit, and delete multiple C, C++, and Assembly project files with real-time `localStorage` persistence.
-  - Pre-configured compilers: GCC, G++, Clang, NASM, FASM, GAS, ARM32 GCC/GAS, AArch64 GCC/GAS, and user-defined Custom Compilers.
-  - Pre-set flag selectors: `-static`, `-pie`, `-fPIE`, `-fPIC`, `-m32`, `-m64`, `-O0`..`-O3`, `-Os`, `-g`, `-z execstack`, `-z relro`, etc.
-  - Compiled binaries registry with one-click workspace loading and deletion.
-- **Infinite RE Scientific Calculators:**
-  - Unlimited spawnable calculators with prefix-free hex interpretation (e.g. `4A00 + FF`).
-  - Bit-width bounding (`Unlimited (Float)`, `8-bit`, `16-bit`, `32-bit`, `64-bit`).
-  - Bitwise operations (AND, OR, XOR, NOT, LSH, RSH) and custom RE functions (`bswap32`, `bswap64`, `rol`, `ror`).
-- **CPU Memory & Float Converter:** Real-time bidirectional conversions across Hex, Binary, Octal, Int8..Int64, UInt8..UInt64, Float16 (IEEE 754 Half), Float32, and Float64.
-- **Multi-Encoding String Tool:** Text ↔ Hex converter supporting UTF-8 / ASCII, UTF-16LE (Windows Wide Strings), and ANSI (Windows-1252).
-- **ASCII Control & Extended Reference:** Top-to-bottom 3-column reference covering all 256 standard, control, and extended ASCII entries.
-- **Relative Jump Calculator:** Compute displacement offsets and destination targets in both Hex and Decimal.
-- **`binpatch` Visual Interface:** Apply byte patches with automatic `.bak` backups, perform exact/heuristic scans, disassemble functions with "Stream Until Return" support, and delete redundant backups.
-- **Bi-directional Dis/Assembler:** Convert assembly mnemonics to machine opcodes and vice-versa for `x86-64`, `ARM`, and `AArch64`.
-- **Granular JSON Workspace Exporter:** Selectively export headers, sections, disassembly segments, decompiled source, and hex dumps into offline JSON reports.
+- **Zero-Build Vanilla Client:** Pure ECMAScript executing directly in browser engines with sub-millisecond virtual DOM updates.
+- **Strict 64-bit Architecture Focus:** Built specifically for **ELF64 Linux `x86_64`** and **`aarch64`** (Desktop, Raspberry Pi 5, and Termux). Legacy 32-bit targets are handled via cross-toolchains without polluting core 64-bit logic.
+- **No Compromise on Debugging:** Instead of clunky HTML register cards and broken flex grids, live debugging runs through a **real Linux Pseudo-Terminal (PTY)** rendering authentic high-contrast ANSI TUIs via `xterm.js`. All register inspection, editing, and memory dumping capabilities are preserved and elevated to a terminal surface.
+- **Air-Gapped by Default:** Live debugging, execution tracing, and untrusted toolchain compilations run sealed inside Linux kernel namespaces (`bwrap --unshare-all --cap-drop ALL`) with `/home` invisible and zero internet access.
+- **Decompilation Speed:** Uses **Kuna** for sub-second C AST generation (~60–150ms) with automatic fallback to **Ghidra Headless** when needed.
+- **True Workspace Isolation:** Open multiple binaries concurrently in top tabs without losing independent scroll states, floating windows, breakpoints, or compiler files.
 
 ---
 
-## Architecture Overview
+## 3. Architecture Overview
 
 ```text
-+-----------------------------------------------------------------------------------+
-|                           HT-RE Vanilla JS Frontend                               |
-|  +-----------------------------------------------------------------------------+  |
-|  | Multi-Project Tab Bar  |  Top Window Taskbar Dock  |  History & Global Action|  |
-|  +-----------------------------------------------------------------------------+  |
-|  | Sidebar: Symbol List (nm) | Main Viewport: Virtual DOM Scroller / IDE / Calc |  |
-|  | - nm function parser      | - Disassembly (objdump -D) with live string res |  |
-|  | - Batch Ghidra trigger    | - Run / Trace / Hook: Debugger, Registers, I/O  |  |
-|  | - Combined View trigger   | - Floating Modals (Ace Editor + Tabbed Views)   |  |
-|  +-----------------------------------------------------------------------------+  |
-+------------------------------------------+----------------------------------------+
-                                           | REST JSON API (HTTP POST/GET)
-                                           v
-+-----------------------------------------------------------------------------------+
-|                           Python / Flask Backend Proxy                            |
-|  +-----------------------------------------------------------------------------+  |
-|  | /api/load, /api/upload, /api/nm, /api/objdump-d, /api/function_code         |  |
-|  | /api/decompile, /api/decompile_all, /api/generic, /api/binpatch, /api/export|  |
-|  | /api/debug/start, /api/debug/cmd, /api/debug/poll, /api/debug/registers     |  |
-|  | /api/debug/read_memory, /api/debug/set_reg, /api/debug/trace, /api/debug/binwalk|  |
-|  +-----------------------------------------------------------------------------+  |
-|  | Toolchain Probing (x86-64 / ARM / AArch64) | SHA-256 Cache (.htre_cache/)   |  |
-+-------------------+---------------------------------------+-----------------------+
-                    |                                       |
-                    v                                       v
-+---------------------------------------+   +---------------------------------------+
-|    GNU Binutils & Emulation Suite     |   |      Ghidra Headless JVM Bridge       |
-|  objdump | readelf | xxd | strings    |   |  analyzeHeadless + Java Scripts:      |
-|  as | objcopy | binpatch | gcc | g++  |   |  - DecompileHeadless.java (Single)    |
-|  gdb | qemu-user | strace | binwalk   |   |  - DecompileAll.java (Batch PIE Base) |
-+---------------------------------------+   +---------------------------------------+
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 HT-RE / IDREE FRONTEND                                 │
+│  - Multi-Project Tabs    - Floating Multi-Window Desktop (MWM)   - Virtual DOM Scroller │
+│  - Real xterm.js TUI     - Code IDE (Snippet Saver 7-Layout Engine) - RE Calculators   │
+└───────────────────────────────────────────┬────────────────────────────────────────────┘
+                                            │ REST JSON & PTY WebSocket/Poll Stream
+                                            ▼
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                PYTHON / FLASK BACKEND                                  │
+│  - Subprocess Orchestrator  - PTY Master/Slave File Descriptor Bridge                  │
+│  - GNU Toolchain Prober     - Multi-Tenant State Storage   - SHA-256 Persistent Cache  │
+└─────────────────────┬──────────────────────────────────────────────┬───────────────────┘
+                      │                                              │
+                      ▼                                              ▼
+┌───────────────────────────────────────────┐  ┌─────────────────────────────────────────┐
+│     AIR-GAPPED BUBBLEWRAP SANDBOX         │  │          DECOMPILATION BRIDGES          │
+│  - bwrap --unshare-all --cap-drop ALL     │  │  - Kuna (Rust Native Decompiler)        │
+│  - bin-debug-friendly (GDB/MI2 Engine)    │  │  - Ghidra Headless (analyzeHeadless)   │
+│  - Execution Mapper & Lifecycle Heap Trap │  │  - PIE ImageBase Normalization          │
+│  - Sandboxed Native strace & binwalk      │  │  - Combined C/C++ AST Stitching         │
+└───────────────────────────────────────────┘  └─────────────────────────────────────────┘
 ```
 
 ---
 
-## Prerequisites & Dependencies
+## 4. Key Capabilities & Feature Matrix
 
-`HT-RE` is designed for **Linux operating systems** (utilizing standard Linux binary utilities).
+| Feature | Powered By | Description |
+| :--- | :--- | :--- |
+| **High-Speed Decompilation** | Kuna + Ghidra | Sub-second Rust C AST decompilation with Ghidra Headless fallback and SHA-256 caching. |
+| **Real Terminal TUI Debugger** | xterm.js + `bin-debug-friendly` | Live stationary arrow (`=>`), side-by-side registers, active stack, and green character/byte diffs. |
+| **Multi-Layout Code IDE** | Ace.js + Snippet Saver engine | Multi-file nested tree, 7 window modes (Tabs, Split, Grid, Floating WM), and custom compilers. |
+| **Execution Mapping** | `--map` engine | Full instruction-by-instruction logging, register dereferences (`DEREF`), and syscall timelines. |
+| **Lifecycle Heap Dumping** | `heap_dump.py` | Traps `sys_read` and post-input `strcmp`/`free`/`exit_group` before anti-analysis memory wipes. |
+| **Dynamic String Recovery** | `stack_strings.py` | Extracts secrets materializing byte-by-byte on the stack and in pointer registers across time. |
+| **Sandboxed Strace** | `bwrap` + `strace` | Air-gapped live system call and socket tracing with interactive multi-line `stdin` piping and EOF control. |
+| **Clean Entropy Plotting** | `binwalk -E` | In-memory base64 entropy graph visualization with zero stray `.png` files left on disk. |
+| **Binary Patching & Search** | `binpatch` | Exact/heuristic byte search, virtual address/offset patching, and function resolution (`-m`, `-e`, `-r`). |
+| **Virtual DOM Scroller** | Custom JS engine | Smooth, zero-lag scrolling across 100,000+ line disassembly and hex dumps with exact pixel jump history. |
+| **RE Math Suite** | `math.js` + BigInt | Infinite spawnable scientific calculators with prefix-free hex, `bswap32/64`, `rol/ror`, and IEEE 754 converters. |
+| **Multi-Encoding Converter**| TextDecoder/Encoder | Bidirectional text $\leftrightarrow$ hex conversion across UTF-8/ASCII, UTF-16LE, and ANSI (Windows-1252). |
 
-### 1. Python 3.6+ & Flask
-Install Flask for the local proxy server:
+---
+
+## 5. Prerequisites & System Setup
+
+`HT-RE` is designed for **Linux operating systems** targeting 64-bit ELF binaries (`x86_64` and `aarch64`).
+
+### 1. Python 3.10+ & Flask
 ```bash
 pip install flask
 ```
 
-### 2. GNU Binutils, Toolchains, QEMU & Debug Tools
-Required for disassembly, compilation, emulation, and dynamic debugging:
+### 2. GNU Binutils, Toolchains, QEMU & Bubblewrap
 ```bash
-# Arch / Artix Linux
-sudo pacman -S binutils gcc g++ clang nasm fasm gdb qemu-user strace binwalk tree
+# Arch Linux / Artix Linux
+sudo pacman -S --needed binutils gcc g++ clang nasm fasm gdb qemu-user bubblewrap strace binwalk tree
 
 # Debian / Ubuntu / Kali Linux
-sudo apt update && sudo apt install binutils gcc g++ clang nasm fasm gdb gdb-multiarch qemu-user strace binwalk tree
+sudo apt update && sudo apt install -y build-essential binutils gcc g++ clang nasm fasm gdb qemu-user bubblewrap strace binwalk tree
+
+# Fedora / RHEL
+sudo dnf install -y gcc gcc-c++ binutils clang nasm gdb qemu-user bubblewrap strace binwalk tree
 ```
 
-### 3. Ghidra (For C/C++ Decompilation)
-Ghidra must be installed on your system. `HT-RE` automatically searches for `analyzeHeadless` in common system directories (`/opt/ghidra/`, `~/Downloads/ghidra_.../`, `/usr/lib/ghidra/`, `~/.local/share/ghidra/`).
+### 3. Decompiler Toolchains (Kuna & Ghidra)
+- **Kuna (Primary - Highly Recommended):** Install `kuna` to `/usr/local/bin/` or `~/.cargo/bin/`.
+- **Ghidra (Fallback):** Install Ghidra and ensure `analyzeHeadless` is in `/opt/ghidra/`, `~/.local/share/ghidra/`, or exported via `GHIDRA_HOME`.
 
-If Ghidra is installed in a custom location, export `GHIDRA_HOME` before launching:
-```bash
-export GHIDRA_HOME="/path/to/your/ghidra_directory"
-```
-
----
-
-## Installing `binpatch` (Required Dependency)
-
-To use the **Patch/Find** tab and custom export commands, install `binpatch` globally:
-
-- GitHub: [https://github.com/TheMaster1127/binpatch](https://github.com/TheMaster1127/binpatch)
-- GitLab: [https://gitlab.com/TheMaster1127/binpatch](https://gitlab.com/TheMaster1127/binpatch)
-
+### 4. `binpatch` Utility
 ```bash
 git clone https://github.com/TheMaster1127/binpatch.git
-cd binpatch
-sudo cp binpatch /usr/local/bin/binpatch
-sudo chmod +x /usr/local/bin/binpatch
+cd binpatch && sudo cp binpatch /usr/local/bin/ && sudo chmod +x /usr/local/bin/binpatch
 ```
+
+### 5. `bin-debug-friendly` Engine
+Install globally via its installer:
+```bash
+git clone https://github.com/TheMaster1127/bin-debug-friendly.git
+cd bin-debug-friendly && sudo ./install.sh
+```
+*(Alternatively, symlink or copy `bin-debug-friendly` into `backend/bdf/`).*
 
 ---
 
-## Installation & Setup
+## 6. Installation & Launch
 
 1. **Clone the repository:**
    ```bash
@@ -186,127 +151,140 @@ sudo chmod +x /usr/local/bin/binpatch
    cd HT-RE
    ```
 
-2. **Start the backend server:**
+2. **Launch the backend server:**
    ```bash
    python3 server.py
    ```
 
-3. **Launch the interface:**
-   Open your browser to:
+3. **Open the interface:**
+   Navigate to:
    ```text
    http://localhost:8000
    ```
 
 ---
 
-## Comprehensive Workflow & Usage Guide
+## 7. Comprehensive Workflow Tour
 
-### 1. Loading & Inspecting Binaries
-- **Direct Path:** Type an absolute path (e.g. `/usr/bin/ls`) into the top input bar and click **LOAD** or press `Enter`.
-- **File Picker:** Click **📁 Browse** to upload an executable from your local file system. Uploaded binaries are stored with executable permissions in `.htre_uploads/`.
-- **History Dropdown:** Access recently analyzed binaries with one click, or remove items using the `×` button.
+### 7.1 Binary Inspection & Multi-Project Workspaces
+- **Loading:** Enter an absolute path (e.g. `/bin/ls`) or click **📁 Browse** to upload an executable into `.htre_uploads/`.
+- **Multi-Binary Tabs:** Open multiple binaries simultaneously. Each binary maintains an isolated workspace state containing exact scroll coordinates, open floating modals, active breakpoints, and IDE files.
 
-### 2. Multi-Project Workspaces
-- Open multiple binaries simultaneously. Each binary receives a workspace tab in the top navigation bar.
-- Switching between tabs automatically saves and restores:
-  - Exact scroll position across all views (`Disassembly`, `Hex Dump`, `Strings`, etc.).
-  - The active view tab.
-  - Active debugger session parameters, breakpoints, and live registers.
-  - Floating window layouts and Ace Editor sessions.
-  - Data converter inputs and all spawned RE calculators.
+### 7.2 Disassembly & RIP-Relative String Inlining
+- Select the **Disassembly** tab to view formatted Intel or AT&T syntax with raw machine opcodes.
+- **Automatic String Inlining:** RIP-relative instruction targets (`# 0x2011 <_IO_stdin_used+0x4>`) are automatically resolved against data sections and displayed as inline comments (`; "Hello World"`).
+- **Navigation:** Click on any highlighted hex address or symbol tag (`<main>`) to jump directly to target instructions. Use **◀** to step back with pixel-perfect restoration.
 
-### 3. Disassembly & Navigation
-- Click **Disassembly** to view the full disassembled binary with automatic syntax highlighting and RIP-relative string resolutions.
-- Click on any highlighted hexadecimal address (e.g. `0x401140`) or symbol tag (e.g. `<main>`) to jump directly to that location.
-- Use the **◀** button to go back through your jump history with exact pixel-level restoration.
-- Use the **Jump Address/Offset** input to leap to arbitrary virtual addresses or file offsets.
-- Use the **Search text/hex** bar to locate instruction patterns, or click **Find All** to open a side-panel listing all matches with one-click navigation.
+### 7.3 Kuna & Ghidra Dual-Engine Decompilation
+- **Single Function:** Double-click any function in the left sidebar to decompile it. HT-RE queries Kuna first for instant C AST generation (~60ms) and seamlessly falls back to Ghidra Headless if needed.
+- **Batch Decompilation:** Click **⚡ Decompile All** to decompile every function in the binary. Results are indexed permanently on disk by SHA-256 hash (`.htre_cache/<hash>.json`).
+- **Show All in One (C/C++):** Stitches all decompiled functions into a unified, top-down C source view, filtering compiler boilerplate stubs and pinning `main` to the bottom.
 
-### 4. Run / Trace / Hook (Debugger, Emulation & Syscalls)
-- Switch to the **Run / Trace / Hook** tab for dynamic execution and debugging:
-  - **Breakpoints:** Add virtual memory addresses (e.g. `0x401140`) or symbol offsets (e.g. `*main+0x20`) to the breakpoint table. Click `✕` to delete breakpoints.
-  - **Execution Controls:** Click **▶ Start** to launch the target suspended at its entry point inside QEMU. Use **⏭ Continue**, **⬇ Step In** (single instruction step), **⤵ Step Over**, or **⏹ Stop**.
-  - **CPU Registers Grid:** View real-time CPU registers in Hex. Click any register row to load its value into the editor bar, type a new value, and click **Set** to mutate memory/registers mid-execution.
-  - **Memory & Stack Inspector:** Enter an address (`0x400000`), a register (`$sp`, `$pc`), or a symbol offset (`*main+0x10`) to extract raw memory. Use the `↑` and `↓` buttons to automatically scroll up and down through live memory pages.
-  - **Live Program Output:** Observe printed console text instantly via the PTY bridge in the **Program I/O (stdout / stderr)** terminal.
-  - **System Call & Socket Hooks:** Live kernel system calls and network operations (`connect`, `send`, `recv`) appear in the tracing cards in real time.
-  - **Font Scaling:** Use `A+` / `A-` in the top bar to scale all terminals, hex dumps, and register cards.
+### 7.4 Embedded Real Native TUI Terminal Debugger (`bin-debug-friendly`)
+- Switch to the **Run / Trace / Hook / Debug** tab and click **▶ Launch Debugger** (or **🎯 Launch (main)**).
+- Executes real `bin-debug-friendly` inside a Linux PTY rendered via `xterm.js`:
+  - **Stationary `view max` Dashboard:** Real-time Intel disassembly with a stationary execution arrow (`=>`), side-by-side general-purpose registers, active zero-trimmed stack, and bright-green character/byte diffs.
+  - **Single Stepping:** Use buttons (`Step In`, `Step Over`, `Skip Fn`, `Continue`) or type `s`, `n`, `k`, `c`, or press `Enter`.
+  - **Direct Hex Leap:** Type any address (`0x1313`) to run straight to it without calculating PIE load offsets.
+  - **Call Navigation & Ignore:** Autocomplete upcoming calls with `call <fn>` and step over noisy loops using `ignore call` or `ignore once`.
+  - **Register & Memory Modification:** Mutate CPU state live using `set <reg> <val>` or inspect single registers in all formats via `get <reg>`.
 
----
+### 7.5 Autonomous Execution Mapper (`--map`)
+- In the **🗺 Execution Mapper (--map)** sub-tab, trace instructions, register changes, `DEREF:` pointer strings, and system calls automatically.
+- **Interactive Stdin Bridge:** Supports multi-line pre-queued input (using `\n`) and features a live prompt overlay that pauses and prompts you in the browser whenever the binary requests input mid-trace.
 
-## Tutorial: Debugging PIE & Stripped Binaries
+### 7.6 Lifecycle Heap Dumper (`heap_dump.py`)
+- In the **🧲 Lifecycle Heap Dumper** sub-tab, capture complete memory snapshots of `[heap]` across execution.
+- Traps `sys_read` before stdin input and catches anti-analysis wipes by intercepting `strcmp`, `strncmp`, `memcmp`, `explicit_bzero`, `free`, and `exit_group`.
 
-By default, modern C compilers create **Position Independent Executables (PIE)**. This means the OS loads the binary into a random, massive virtual address space (e.g., `0x4000000000`) instead of the traditional `0x400000`.
+### 7.7 Dynamic Stack & Register String Extractor (`stack_strings.py`)
+- In the **🧵 Stack & Reg Strings + Recordings** sub-tab, select any past recording or mapped run.
+- Automatically concatenates raw stack memory across every execution step, resolves pointer register targets (`DEREF`), collapses partial character-by-character build-ups (`crac` $\rightarrow$ `crackme123`), and renders a deduplicated chronological timeline.
 
-Because of this, **you cannot set breakpoints on low addresses like `0x11c5`** in GDB before the program runs—that memory doesn't exist yet!
+### 7.8 Sandboxed Live Strace & Network Interception
+- In the **🌐 Strace & 📦 Binwalk** sub-tab, click **⚡ Start Sandboxed Trace** to stream system calls and socket communications live inside Bubblewrap.
+- Supports interactive multi-line `stdin`, live typing into running processes, **Send EOF**, and execution termination (**⏹ Stop Trace**).
 
-### Method 1: Using Symbols (Standard Binaries)
-If your binary has symbols (like `main`), the easiest way to break inside a loop is using **Relative Symbol Offsets**.
-1. Look at the disassembly and find your target (e.g., `11c5: cmp DWORD PTR [rbp-0x24], 0x4`).
-2. Find the start of the function (e.g., `1149 <main>:`).
-3. Use the RE Calculator to subtract: `11c5 - 1149 = 7C`.
-4. Add the breakpoint: **`*main+0x7c`**. GDB will automatically figure out where `main` is loaded and add `0x7C` to it.
+### 7.9 Clean Firmware & In-Memory Entropy Scanner (`binwalk`)
+- Run signature detection, recursive payload carving (`-e`), and Shannon entropy analysis (`-E`).
+- **Zero Disk Clutter:** Entropy analysis renders an in-memory base64 preview directly in the browser and automatically cleans up temporary files, leaving zero stray `.png` files in your workspace.
 
-### Method 2: Dynamic Address Hooking (Stripped Binaries)
-If your binary is completely stripped (no `main`, no `_start`, 0 functions found in the sidebar), GDB has no symbols to anchor to.
-1. Click **▶ Start** to launch the binary in QEMU.
-2. Quickly click **⏹ Stop** to pause execution (or let it wait for an `input()`/`scanf()`).
-3. Look at the **CPU Registers** grid and find the Instruction Pointer (`$pc` or `$rip`). It will be sitting at the real mapped address in memory (e.g., `0x4000001050`).
-4. You can now use the RE calculator to calculate your offsets from `$pc`. Type **`*$pc+0x20`** into the breakpoint bar to set a trap right ahead of your current execution path.
+### 7.10 The Code IDE (Snippet Saver Engine + Toolchain Compilers)
+- Switch to the **Code IDE** tab to manage files, write code, and compile binaries.
+- **Nested File Explorer:** Create files and subfolders, drag and drop items to organize, and select folders to target new file creation.
+- **7 Layout Modes:** Seamlessly switch between Single Tabs, Vertical Split, Horizontal Split, Tiling Grid, Horizontal Row Scroll, Vertical Column Scroll, and a floating Window Manager (with **Snap to Grid**).
+- **Toolchains & Custom Compilers:** Pre-configured for GCC, G++, Clang, NASM, FASM, GAS, ARM32 GCC/GAS, and AArch64 GCC/GAS, with support for custom toolchain templates (e.g. `cib` using `{compiler} {options} {input}`).
+- **Quick Compilation:** Press **`Ctrl+Enter`** to compile the active file immediately into `.htre_uploads/<filename>_compiled_<timestamp>` with one-click workspace loading.
+- **Draggable Resizers:** Adjust the width of the project file tree, the height of the compiled binaries panel, and the height of the compiler output terminal.
 
----
+### 7.11 Binary Patching, Search & Resolve (`binpatch`)
+- **Write / Patch:** Overwrite bytes at physical offsets (`-o`) or virtual addresses (`-va`) with automatic `.bak` backup creation. Caches for disassembly and hex dumps are invalidated immediately upon patching.
+- **Search / Find:** Run exact hex scans (`-f`) or wildcard heuristic substring searches (`-fh`).
+- **Resolve Mode:** Disassemble logic blocks at offsets or auto-resolved entry points (`-m` main, `-e` entry) with architecture-aware "Stream Until Return" (`-r`).
+- **Backup Manager:** Inspect, restore, or delete past backups with one click.
 
-## Workspace Tools
+### 7.12 Bi-Directional Dis/Assembler
+- Translate assembly mnemonics to machine opcodes and vice-versa for `x86-64`, `ARM`, and `AArch64`.
 
-### Firmware & Signature Scanner (`binwalk`)
-- In the **Run / Trace / Hook** tab, expand the **Firmware Signatures & Extraction (binwalk)** drawer.
-- Select **Extract Payloads (-e)** or **Plot Entropy (-E)** and click **Scan File** to inspect embedded components and navigate carved artifacts in an interactive directory tree.
+### 7.13 RE Scientific Calculators & Multi-Encoding Strings
+- **Infinite Calculators:** Spawn multiple side-by-side calculators supporting prefix-free hex entry (`4A00 + FF`), bit-width clamping (`8`, `16`, `32`, `64-bit`, `Unlimited`), and custom RE operations (`bswap32`, `bswap64`, `rol`, `ror`).
+- **Bidirectional Converters:** Convert values simultaneously across Hex, Binary, Octal, Signed/Unsigned Int8–Int64, Float16 (IEEE 754 Half), Float32, and Float64.
+- **Multi-Encoding String Tool:** Bidirectional text $\leftrightarrow$ hex converter supporting UTF-8/ASCII, UTF-16LE (Windows Wide Strings), and ANSI (Windows-1252).
+- **Relative Jump Calculator:** Calculate relative displacement offsets and branch targets in hex and decimal.
 
-### C/C++ & Assembly IDE
-- Switch to the **C/C++ IDE** tab to write and compile source files without leaving the browser.
-- Create multiple files (`.c`, `.cpp`, `.asm`, `.s`) with automatic language and compiler detection.
-- Select target compilers (GCC, G++, Clang, NASM, FASM, GAS, ARM, AArch64) or add custom toolchains.
-- Toggle compilation flags (`-static`, `-pie`, `-O0`..`-O3`, `-g`, `-z execstack`, etc.) and click **⚡ COMPILE**.
-- Compiled artifacts appear in the **Compiled Binaries** list and can be loaded directly into HT-RE with one click.
+### 7.14 Auto-Reflowing Dynamic Multi-Column ASCII Reference
+- View a 256-character ASCII reference table that automatically refits into 2 to 8 vertical columns based on your screen width (or manual column selection).
 
-### Floating Multi-Window Desktop (MWM)
-- Double-click any function in the left sidebar to open it in a floating window.
-- Drag and drop tabs to reorder them, or right-click a tab to "Pop into New Window".
-- Switch between **ASM** and **Decompile (C/C++)** inside the modal.
-- Edit decompiled source with live memory sync and right-click inline token conversions (Hex ↔ Dec ↔ ASCII).
+### 7.15 Floating Multi-Window Desktop (MWM)
+- Open multiple functions simultaneously in draggable, resizable floating windows.
+- Reorder tabs with drag-and-drop, pop tabs into new windows, toggle between Assembly and Decompiled C/C++, and use right-click context menus to convert numbers inline (Hex $\leftrightarrow$ Dec $\leftrightarrow$ ASCII).
 
-### Patching & Dis/Assembler
-- **Patch/Find (binpatch):**
-  - *Write / Patch:* Overwrite bytes at offsets (`-o`) or virtual addresses (`-va`) with automatic `.bak` backups.
-  - *Search / Find:* Execute exact (`-f`) or wildcard heuristic (`-fh`) byte scans.
-  - *Patch History:* View, restore, or delete individual backup files (`🗑`).
-- **Dis/Assembler:** Convert raw assembly instructions to machine hex bytes and vice-versa for x86-64, ARM, and AArch64.
+### 7.16 Granular JSON Workspace Exporter
+- Click **Export JSON** to selectively package headers, section tables, found strings, raw strings, bounded hex dumps, custom `binpatch` runs, disassembly blocks, and decompiled C/C++ source into an offline JSON archive.
 
-### Granular Workspace Export
-- Click **Export JSON** to selectively include ELF headers, section tables, found strings, raw strings, bounded hex dumps, custom `binpatch` executions, and per-function ASM or decompiled C/C++ source into an offline JSON report.
+### 7.17 Workflow Activity Tracking & AI Prompt Export
+- Click **🕵 Export Tracking** to generate a structured JSON timeline of your entire analysis session (tabs opened, searches executed, breakpoints hit, registers edited).
+- Provide this file to an LLM to ask: *"Based on my analysis sequence and register edits, what vulnerabilities or logic branches did I miss?"*
+- To disable tracking, open `static/js/state.js` and set `const invasive = false;` on line 41.
 
 ---
 
-## Workflow Exporting (AI / Peer Sharing)
+## 8. Debugging Complex Targets (PIE, Stripped & `sstrip`ped)
 
-HT-RE includes an event-tracking mechanism designed to log your exact reverse engineering process. Every time you switch tabs, execute a search, step through code, edit a register, or request a decompilation, a log is saved.
+### Position Independent Executables (PIE)
+PIE binaries are relocated randomly in memory at runtime. In HT-RE:
+- Paste `objdump` offsets directly (`0x1149`) into breakpoint bars or the TUI prompt (`0x1149`); the runtime base is discovered via `/proc/<pid>/maps` / `auxv` and translated transparently.
+- Set relative function breakpoints such as `*main+0x7c`.
 
-### Why does this exist?
-This is **not** telemetric spyware. The logs never leave your machine automatically. The purpose of this feature is to allow you to **export your workflow** by clicking the yellow **🕵 Export Tracking** button in the top bar.
+### Stripped & `sstrip`ped Binaries
+When a binary has all symbol tables and section headers wiped (`e_shoff = 0`):
+- `bin-debug-friendly` reconstructs synthetic `.text`, `.data`, and `.shstrtab` section headers past the last `PT_LOAD` segment in its temporary sandbox copy, allowing GDB to disassemble and inspect memory without crashing.
+- On `x86_64`, `main()` is resolved statically from machine code at `_start` (`lea rdi, [rip + disp32]`).
 
-You can feed the resulting `json` file into an AI Language Model (like ChatGPT, Claude, or DeepSeek) and say:
-> *"Here is the workflow I just used to analyze this malware. Based on the functions I clicked, the hex values I converted, and the breakpoints I hit, what did I miss?"*
+---
 
-You can also send the file to colleagues to show them exactly how you arrived at a specific vulnerability or patch.
+## 9. Air-Gapped Bubblewrap Security Model
 
-### Disabling the Tracker
-If you do not want your browser session to record your UI interactions in memory, you can permanently disable it by opening `static/js/state.js` and changing line 24:
-```javascript
-const invasive = false; // Change from true to false
+Every live debugging session, autonomous mapper run, lifecycle heap dump, and strace execution is isolated inside **Bubblewrap (`bwrap`)**:
+
+```text
+Host Workstation Filesystem          Bubblewrap Execution Namespace (/tmp/work)
+┌────────────────────────┐           ┌─────────────────────────────────────────┐
+│ /home/<user>/...       │ ──[BLOCK]─┼─> Completely invisible; unmounted       │
+│ ~/.ssh, api keys, data │ ──[BLOCK]─┼─> Zero access                           │
+│ Host Network Stack     │ ──[BLOCK]─┼─> Unshared namespace: no internet      │
+│ /usr, /bin, /lib*      │ ──[RO]────┼─> Read-only system runtime binaries     │
+│ Disposable Tempdir     │ ──[RW]────┼─> Mounted at /tmp/work (tmpfs)          │
+└────────────────────────┘           └─────────────────────────────────────────┘
 ```
 
+- **`--unshare-all`**: Isolates mount, IPC, network, PID, UTS, and cgroup namespaces.
+- **`--cap-drop ALL`**: Strips all Linux root capabilities.
+- **`--new-session`**: Detaches controlling TTYs to prevent terminal keystroke injection.
+- **`--clearenv`**: Sanitizes environment variables, passing only minimal `PATH` and `TMPDIR`.
+
 ---
 
-## License
+## 10. License
 
-This project is licensed under the [GNU General Public License v3.0 (GPLv3)](https://www.gnu.org/licenses/gpl-3.0.html).
+This project is open-source software licensed under the **GNU General Public License v3.0 (GPLv3)**.
