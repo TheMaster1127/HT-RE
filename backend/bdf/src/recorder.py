@@ -2,11 +2,17 @@
 # License: GNU GPLv3 (https://www.gnu.org/licenses/gpl-3.0.html)
 
 import atexit
+import errno
+import hashlib
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 
 from src.config import EU_FOLDER_TS_FORMAT, EU_LOG_TS_FORMAT, RECORD_DISAS_CONTEXT
+
+MAX_FUNC_FILENAME_LEN = 120
+MAX_BIN_DIRNAME_PART_LEN = 80
 
 
 def _eu_ts() -> str:
@@ -14,15 +20,56 @@ def _eu_ts() -> str:
     return now.strftime(EU_LOG_TS_FORMAT) + f".{now.microsecond:06d}"
 
 
-def _safe_func_filename(func_name: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9_.-]+", "_", func_name.strip()) or "unknown"
-    return f"func_{clean}.txt"
+def _safe_binary_label(name: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_.-]+", "_", name.strip())
+    clean = re.sub(r"_{3,}", "__", clean).strip(".") or "binary"
+    if len(clean) <= MAX_BIN_DIRNAME_PART_LEN:
+        return clean
+    digest = hashlib.sha256(name.encode("utf-8", errors="replace")).hexdigest()[:8]
+    head = clean[: MAX_BIN_DIRNAME_PART_LEN - 1 - len(digest)].rstrip("_.-")
+    return f"{head}_{digest}" if head else f"bin_{digest}"
+
+
+def _safe_func_filename(func_name: str, force_hash: bool = False) -> str:
+    raw = (func_name or "").strip()
+    if not raw or raw in ("?", "??"):
+        clean = "unknown"
+    else:
+        clean = re.sub(r"[^a-zA-Z0-9_.-]+", "_", raw)
+        clean = re.sub(r"_{3,}", "__", clean).strip(".") or "unknown"
+
+    prefix = "func_"
+    suffix = ".txt"
+    max_body = MAX_FUNC_FILENAME_LEN - len(prefix) - len(suffix)
+
+    if not force_hash and len(clean) <= max_body:
+        return f"{prefix}{clean}{suffix}"
+
+    digest = hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:10]
+    avail = max_body - 1 - len(digest)
+    if len(clean) <= avail:
+        return f"{prefix}{clean}_{digest}{suffix}"
+
+    head_len = max(16, (avail - 2) * 2 // 3)
+    tail_len = max(8, avail - 2 - head_len)
+    head = clean[:head_len].rstrip("_.-")
+    tail = clean[-tail_len:].lstrip("_.-")
+
+    if head and tail:
+        body = f"{head}..{tail}_{digest}"
+    elif head:
+        body = f"{head}_{digest}"
+    else:
+        body = f"fn_{digest}"
+
+    return f"{prefix}{body[:max_body]}{suffix}"
 
 
 class SessionRecorder:
     def __init__(self, binary_path: Path, arch: str, bits: int, is_pie: bool):
         ts = datetime.now().strftime(EU_FOLDER_TS_FORMAT)
-        self.out_dir = Path.cwd() / f"record-{binary_path.name}_{ts}"
+        bin_label = _safe_binary_label(binary_path.name)
+        self.out_dir = Path.cwd() / f"record-{bin_label}_{ts}"
         self.func_dir = self.out_dir / "functions"
         self.out_path = self.out_dir / "full_recording.txt"
 
@@ -37,6 +84,8 @@ class SessionRecorder:
             "========================================================================\n\n",
         ]
         self.func_buffers: dict[str, list[str]] = {}
+        self._func_name_to_file: dict[str, str] = {}
+        self._file_to_func_name: dict[str, str] = {}
         self._initialized_funcs: set[str] = set()
         self._seen_funcs: set[str] = set()
         self._last_stack_lines: list[str] = []
@@ -46,6 +95,25 @@ class SessionRecorder:
         self._func_dir_created = False
         self._main_initialized = False
         atexit.register(self.close)
+
+    def _resolve_func_filename(self, func_name: str) -> str:
+        key = (func_name or "").strip() or "unknown"
+        if key in self._func_name_to_file:
+            return self._func_name_to_file[key]
+
+        fname = _safe_func_filename(key, force_hash=False)
+        existing = self._file_to_func_name.get(fname)
+        if existing is not None and existing != key:
+            fname = _safe_func_filename(key, force_hash=True)
+            counter = 1
+            while fname in self._file_to_func_name and self._file_to_func_name[fname] != key:
+                digest = hashlib.sha256(f"{key}#{counter}".encode("utf-8", errors="replace")).hexdigest()[:10]
+                fname = f"func_{digest}.txt"
+                counter += 1
+
+        self._func_name_to_file[key] = fname
+        self._file_to_func_name[fname] = key
+        return fname
 
     def record_command_only(self, command: str, duration_ms: float = 0.0, note: str = "") -> None:
         self.step_seq += 1
@@ -121,8 +189,19 @@ class SessionRecorder:
         entry_txt = "".join(lines)
 
         self.main_buffer.append(entry_txt)
-        fn_key = _safe_func_filename(func_name)
+        fn_key = self._resolve_func_filename(func_name)
         self.func_buffers.setdefault(fn_key, []).append(entry_txt)
+
+    def _write_func_chunk(self, fname: str, buf: list[str]) -> bool:
+        fpath = self.func_dir / fname
+        fmode = "a" if fname in self._initialized_funcs else "w"
+        with fpath.open(fmode, encoding="utf-8") as fh:
+            if fname not in self._initialized_funcs:
+                orig_fn = self._file_to_func_name.get(fname, fname)
+                fh.write(f"=== RECORDED FUNCTION TRACE: {orig_fn} ===\n\n")
+            fh.writelines(buf)
+        self._initialized_funcs.add(fname)
+        return True
 
     def flush_idle(self) -> None:
         if not self.main_buffer and not any(self.func_buffers.values()):
@@ -138,20 +217,34 @@ class SessionRecorder:
             self.main_buffer.clear()
             self._main_initialized = True
 
-        for fname, buf in self.func_buffers.items():
+        for fname, buf in list(self.func_buffers.items()):
             if not buf:
                 continue
             if not self._func_dir_created:
                 self.func_dir.mkdir(parents=True, exist_ok=True)
                 self._func_dir_created = True
-            fpath = self.func_dir / fname
-            fmode = "a" if fname in self._initialized_funcs else "w"
-            with fpath.open(fmode, encoding="utf-8") as fh:
-                if fname not in self._initialized_funcs:
-                    fh.write(f"=== RECORDED FUNCTION TRACE: {fname} ===\n\n")
-                fh.writelines(buf)
-            buf.clear()
-            self._initialized_funcs.add(fname)
+            try:
+                self._write_func_chunk(fname, buf)
+                buf.clear()
+            except OSError as exc:
+                if exc.errno == errno.ENAMETOOLONG:
+                    orig_fn = self._file_to_func_name.get(fname, fname)
+                    short_digest = hashlib.sha256(orig_fn.encode("utf-8", errors="replace")).hexdigest()[:12]
+                    short_fname = f"func_{short_digest}.txt"
+                    self._file_to_func_name[short_fname] = orig_fn
+                    self._func_name_to_file[orig_fn] = short_fname
+                    try:
+                        self._write_func_chunk(short_fname, buf)
+                        buf.clear()
+                        self.func_buffers.pop(fname, None)
+                        self.func_buffers.setdefault(short_fname, [])
+                        continue
+                    except OSError as exc2:
+                        print(f"[!] Recorder warning: failed to write {self.func_dir / short_fname}: {exc2}", file=sys.stderr)
+                        buf.clear()
+                        continue
+                print(f"[!] Recorder warning: failed to write {self.func_dir / fname}: {exc}", file=sys.stderr)
+                buf.clear()
 
     def close(self) -> None:
         if self.closed:
