@@ -3,6 +3,9 @@ history.json
 .htre_cache/
 .htre_uploads/
 .htre_debug_runs/
+*-mapped_*/
+*-heap_*/
+*-recording_*/
 extractions/
 
 __pycache__/
