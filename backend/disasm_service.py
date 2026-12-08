@@ -14,6 +14,9 @@ def parse_elf_details(filepath):
             ei_data = f.read(1)[0]
             endian = '<' if ei_data == 1 else '>'
 
+            f.seek(18)
+            e_machine = struct.unpack(endian + 'H', f.read(2))[0]
+
             f.seek(24)
             if ei_class == 1:
                 e_entry = struct.unpack(endian + 'I', f.read(4))[0]
@@ -58,6 +61,7 @@ def parse_elf_details(filepath):
 
             return {
                 'ei_class': ei_class,
+                'e_machine': e_machine,
                 'e_entry': e_entry,
                 'e_phoff': e_phoff,
                 'e_phentsize': e_phentsize,
@@ -261,16 +265,46 @@ def _parse_hex_addr(s):
         return None
 
 
-def handle_disasm(path, opt):
+def _resolve_arch_settings(path, opt, raw_binary):
     arch_val = opt.get('arch', 'x86-64')
-    arch_map = {'x86-64': 'i386:x86-64', 'arm': 'arm', 'aarch64': 'aarch64'}
+    arch_map = {
+        'x86': 'i386',
+        'i386': 'i386',
+        'x86-32': 'i386',
+        'x86-64': 'i386:x86-64',
+        'arm': 'arm',
+        'aarch64': 'aarch64',
+    }
     m_arch = arch_map.get(arch_val, 'i386:x86-64')
-    syntax = opt.get('syntax', 'intel')
-    syntax_flag = f"-M {syntax}" if arch_val == 'x86-64' else ""
+    cmd_arch = 'x86-64' if arch_val in ('x86', 'i386', 'x86-32') else arch_val
 
+    if not raw_binary:
+        details = parse_elf_details(path)
+        if details:
+            e_machine = details.get('e_machine')
+            if e_machine == 3:  # EM_386
+                m_arch = 'i386'
+                cmd_arch = 'x86-64'
+            elif e_machine == 62:  # EM_X86_64
+                m_arch = 'i386:x86-64'
+                cmd_arch = 'x86-64'
+            elif e_machine == 40:  # EM_ARM
+                m_arch = 'arm'
+                cmd_arch = 'arm'
+            elif e_machine == 183:  # EM_AARCH64
+                m_arch = 'aarch64'
+                cmd_arch = 'aarch64'
+
+    syntax = opt.get('syntax', 'intel')
+    syntax_flag = f"-M {syntax}" if m_arch.startswith('i386') else ""
+    objdump_bin = get_objdump_cmd(cmd_arch)
+    return m_arch, syntax_flag, objdump_bin
+
+
+def handle_disasm(path, opt):
     all_sections, show_raw, raw_binary = _normalize_disasm_options(opt)
+    m_arch, syntax_flag, objdump_bin = _resolve_arch_settings(path, opt, raw_binary)
     raw_flag = '--show-raw-insn' if show_raw else '--no-show-raw-insn'
-    objdump_bin = get_objdump_cmd(arch_val)
 
     start_addr_str = str(opt.get('start_addr', '') or '').strip()
     stop_addr_str = str(opt.get('stop_addr', '') or '').strip()
@@ -328,15 +362,9 @@ def handle_disasm(path, opt):
 
 
 def handle_function_code(path, start_addr, opt):
-    arch_val = opt.get('arch', 'x86-64')
-    arch_map = {'x86-64': 'i386:x86-64', 'arm': 'arm', 'aarch64': 'aarch64'}
-    m_arch = arch_map.get(arch_val, 'i386:x86-64')
-    syntax = opt.get('syntax', 'intel')
-    syntax_flag = f"-M {syntax}" if arch_val == 'x86-64' else ""
-
     all_sections, show_raw, raw_binary = _normalize_disasm_options(opt)
+    m_arch, syntax_flag, objdump_bin = _resolve_arch_settings(path, opt, raw_binary)
     raw_flag = '--show-raw-insn' if show_raw else '--no-show-raw-insn'
-    objdump_bin = get_objdump_cmd(arch_val)
 
     raw_str = str(start_addr or '').strip()
     clean = re.sub(r'^0x0*', '', raw_str, flags=re.IGNORECASE) or '0'
